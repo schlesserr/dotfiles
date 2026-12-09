@@ -1,0 +1,8 @@
+--no-folding
+--ignore=^base\.sh$
+--ignore=^\.stowrc$
+--ignore=\.bak$
+--ignore=\.pre-stow$
+--ignore=\.swp$
+--ignore=\.swo$
+--ignore=^\.DS_Store$

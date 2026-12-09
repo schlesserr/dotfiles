@@ -1,5 +1,46 @@
-.vim/.netrwhist
-.config/gh
-.config/opencode
-.vim/autoload
-.vim/plugged
+# Vim generated files
+/.vim/.netrwhist
+/.vim/autoload/
+/.vim/plugged/
+
+# Ignore application configurations by default
+/.config/*
+
+# Ghostty
+!/.config/ghostty/
+/.config/ghostty/*
+!/.config/ghostty/config
+!/.config/ghostty/themes/
+/.config/ghostty/themes/*
+!/.config/ghostty/themes/merino-dark
+
+# i3
+!/.config/i3/
+/.config/i3/*
+!/.config/i3/config
+!/.config/i3/latency.sh
+
+# i3status
+!/.config/i3status/
+/.config/i3status/*
+!/.config/i3status/config
+
+# Oh My Posh
+!/.config/ohmyposh/
+/.config/ohmyposh/*
+!/.config/ohmyposh/zen.toml
+
+# Backup and temporary files
+*.bak
+*.swp
+*.swo
+*.pre-stow
+
+# macOS
+.DS_Store
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
