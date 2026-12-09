@@ -25,9 +25,8 @@ bindsym $mod+Shift+q kill
 bindsym $mod+d exec rofi -show drun -icon-theme "Papirus" -show-icons
 bindsym $mod+Shift+d exec rofi -show window -show-icons
 exec --no-startup-id betterlockscreen -w dim
-exec --no-startup-id source feh --bg-max ~/Pictures/samurai.jpg
+exec --no-startup-id source feh --bg-max ~/Pictures/ascii.jpg
 exec --no-startup-id picom --config ~/.config/picom.conf
-exec --no-startup-id emacs --daemon
 exec xrandr --output DP-1 --mode 3840x2160 --scale 0.9x0.9
 exec xrandr --output HDMI-2 --mode 1920x1080
 
@@ -65,6 +64,7 @@ bindsym $mod+e layout toggle split
 bindsym $mod+Shift+space floating toggle
 for_window [class="pavucontrol"] floating enable, resize set 1200 800 
 for_window [class="Bitwarden"] floating enable, resize set 1200 800 , move position center
+for_window [class="Geary"] floating enable, resize set 1200 800 , move position center
 
 bindsym $mod+space focus mode_toggle
 

@@ -69,6 +69,13 @@ var lspServers = [
           documentFormatting: true
       },
     },
+    {
+      name: 'sqls',
+      filetype: 'sql',
+      path: 'sqls',
+      args: ["-config", "$HOME/.config/sqls/config.yml"],
+      syncInit: v:true,
+    },
 ]
 
 autocmd User LspSetup call LspAddServer(lspServers)
@@ -76,4 +83,3 @@ autocmd User LspSetup call LspAddServer(lspServers)
 # highlight LspErrorText       guibg=#343f44 guifg=#e67e80
 # highlight LspWarningText     guibg=#343f44 guifg=#dbbc7f
 # highlight LspInformationText guibg=#343f44 guifg=#d699b6
-# highlight LspHintText        guibg=#343f44 guifg=#7fbbb3

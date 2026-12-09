@@ -29,6 +29,7 @@ alias rr='reboot'
 alias ezp='eza -la --git -I ".git|.ruff_cache|__pycache__|.venv" -T'
 alias emacs='emacsclient -c -a "emacs"'
 alias sa="source .venv/bin/activate"
+alias da="deactivate"
 alias plog="podman logs $1 | bat --paging=never -l log"
 
 
@@ -57,3 +58,7 @@ export PATH='/home/schlesser/.duckdb/cli/latest':$PATH
 ## [/Completion]
 
 export PATH="$HOME/.local/bin:$PATH"
+
+if command -v atuin >/dev/null 2>&1; then
+    eval "$(atuin init zsh)"
+fi
