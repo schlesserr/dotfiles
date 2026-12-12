@@ -1,64 +1,129 @@
+# PATH
+typeset -U path PATH
+
+path=("$HOME/.local/bin" $path)
+
+if [[ -d "$HOME/.duckdb/cli/latest" ]]; then
+    path=("$HOME/.duckdb/cli/latest" $path)
+fi
+
+export PATH
+
+# Oh My Zsh
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="robbyrussell"
 
-plugins=(git vi-mode zsh-syntax-highlighting poetry httpie colored-man-pages)
+plugins=(
+    git
+    vi-mode
+    colored-man-pages
+    zsh-syntax-highlighting
+)
 
 VI_MODE_SET_CURSOR=true
 MODE_INDICATOR="%F{yellow}+%f"
 
-source $ZSH/oh-my-zsh.sh
-# source /usr/share/nvm/init-nvm.sh
+if [[ -f "$ZSH/oh-my-zsh.sh" ]]; then
+    source "$ZSH/oh-my-zsh.sh"
+else
+    bindkey -v
+fi
 
-[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
-export FZF_DEFAULT_COMMAND='fd --type f -H'
-export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
-# export FZF_TMUX_OPTS='-d 40%'
-# export FZF_TMUX_OPTS='-p80%,60%'
-
+# Environment
 export EDITOR=vim
-# source /usr/share/fzf/key-bindings.zsh
-# source /usr/share/fzf/completion.zsh
-source <(fzf --zsh)
+export BAT_THEME="1337"
+export VIMINIT='source ~/.vim/init.vim'
+export TERMINAL='xterm-ghostty'
 
+# FZF
+if command -v fd >/dev/null 2>&1; then
+    export FZF_DEFAULT_COMMAND='fd --type f -H'
+    export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
+fi
+
+if command -v fzf >/dev/null 2>&1; then
+    if _fzf_init="$(fzf --zsh 2>/dev/null)"; then
+        eval "$_fzf_init"
+    elif [[ -f "$HOME/.fzf.zsh" ]]; then
+        source "$HOME/.fzf.zsh"
+    fi
+    unset _fzf_init
+fi
+
+# Aliases
 alias :q='exit'
-
 alias v='vim'
-alias ls='eza -l'
-alias la='eza -la'
-alias rr='reboot'
-alias ezp='eza -la --git -I ".git|.ruff_cache|__pycache__|.venv" -T'
-alias emacs='emacsclient -c -a "emacs"'
-alias sa="source .venv/bin/activate"
-alias da="deactivate"
-alias plog="podman logs $1 | bat --paging=never -l log"
+alias sa='source .venv/bin/activate'
+alias da='deactivate'
 
+if command -v eza >/dev/null 2>&1; then
+    alias ls='eza -l'
+    alias la='eza -la'
+    alias ezp='eza -la --git -I ".git|.ruff_cache|__pycache__|.venv" -T'
+else
+    alias la='ls -la'
+fi
 
+if [[ "$OSTYPE" == linux* ]]; then
+    alias rr='reboot'
+fi
+
+# Podman
+plog() {
+    if command -v bat >/dev/null 2>&1; then
+        podman logs "$@" | bat --paging=never -l log
+    else
+        podman logs "$@"
+    fi
+}
+
+# Vim command-line editing
 autoload -U edit-command-line
 zle -N edit-command-line
 bindkey -M vicmd v edit-command-line
 
-eval "$(oh-my-posh init zsh --config $HOME/.config/ohmyposh/zen.toml)"
-eval "$(zoxide init zsh)"
-# eval "$(starship init zsh)"
+# Oh My Posh
+if command -v oh-my-posh >/dev/null 2>&1 &&
+   [[ -f "$HOME/.config/ohmyposh/zen.toml" ]]; then
+    eval "$(oh-my-posh init zsh --config "$HOME/.config/ohmyposh/zen.toml")"
+fi
 
-export PATH="/home/schlesser/.local/bin:$PATH"
-# complete -C '/usr/bin/aws_completer' aws
+# Zoxide
+if command -v zoxide >/dev/null 2>&1; then
+    eval "$(zoxide init zsh)"
+fi
 
-# export MANPAGER="bat -p -l man"
-export BAT_THEME="1337"
-export VIMINIT='source ~/.vim/init.vim'
-export PATH="$HOME/.config/emacs/bin:$PATH"
-export TERMINAL='xterm-ghostty'
-export PATH='/home/schlesser/.duckdb/cli/latest':$PATH
+# Dart completion
+if [[ -f "$HOME/.dart-cli-completion/zsh-config.zsh" ]]; then
+    source "$HOME/.dart-cli-completion/zsh-config.zsh"
+fi
 
-
-## [Completion]
-## Completion scripts setup. Remove the following line to uninstall
-[[ -f /home/schlesser/.dart-cli-completion/zsh-config.zsh ]] && . /home/schlesser/.dart-cli-completion/zsh-config.zsh || true
-## [/Completion]
-
-export PATH="$HOME/.local/bin:$PATH"
-
+# Atuin
 if command -v atuin >/dev/null 2>&1; then
     eval "$(atuin init zsh)"
 fi
+
+# Cross-platform clipboard
+clip() {
+    case "$OSTYPE" in
+        darwin*)
+            pbcopy
+            ;;
+        linux*)
+            if [[ -n "${WAYLAND_DISPLAY:-}" ]] &&
+               command -v wl-copy >/dev/null 2>&1; then
+                wl-copy
+            elif [[ -n "${DISPLAY:-}" ]] &&
+                 command -v xclip >/dev/null 2>&1; then
+                xclip -selection clipboard
+            else
+                printf 'Clipboard indisponível.\n' >&2
+                return 1
+            fi
+            ;;
+        *)
+            printf 'Sistema operacional não suportado.\n' >&2
+            return 1
+            ;;
+    esac
+}
