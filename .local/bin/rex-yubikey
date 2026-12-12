@@ -1,0 +1,157 @@
+#!/bin/bash
+
+set -euo pipefail
+umask 077
+
+usage() {
+    cat <<'HELP'
+Usage:
+  rex-yubikey SERVER [--backup] [--ttl DURATION]
+
+Options:
+  --backup    Use the backup YubiKey
+  --ttl       Identity lifetime (default: 1h)
+  --help      Show this help
+
+Examples:
+  rex-yubikey archlinux
+  rex-yubikey archlinux --backup
+  rex-yubikey archlinux --ttl 2h
+
+Press Ctrl+C to stop forwarding and terminate the agent.
+HELP
+}
+
+die() {
+    printf 'Error: %s\n' "$*" >&2
+    exit 1
+}
+
+if [[ "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+
+[[ $# -ge 1 ]] || { usage; exit 1; }
+[[ "$(uname -s)" == "Darwin" ]] ||
+    die "This tool requires macOS."
+
+server="$1"
+shift
+
+identity="principal"
+ttl="1h"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --backup)
+            identity="backup"
+            shift
+            ;;
+        --ttl)
+            [[ $# -ge 2 ]] || die "Missing TTL."
+            ttl="$2"
+            shift 2
+            ;;
+        *)
+            die "Unknown option: $1"
+            ;;
+    esac
+done
+
+[[ "$ttl" =~ ^[1-9][0-9]*[smhdw]?$ ]] ||
+    die "Invalid TTL."
+
+# Dependencies
+ssh_agent="/opt/homebrew/bin/ssh-agent"
+ssh_add="/opt/homebrew/bin/ssh-add"
+
+[[ -x "$ssh_agent" ]] || die "OpenSSH agent not found."
+[[ -x "$ssh_add" ]] || die "ssh-add not found."
+
+command -v rex >/dev/null 2>&1 ||
+    die "Rex not found."
+
+key="$HOME/.ssh/id_ed25519_sk_${identity}"
+
+[[ -f "$key" ]] || die "Identity not found: $key"
+[[ -f "$key.pub" ]] || die "Public key not found."
+
+# Isolated temporary environment
+workdir=$(mktemp -d /tmp/rex-yubikey.XXXXXXXX)
+agent_pid=""
+
+cleanup() {
+    if [[ -n "$agent_pid" ]]; then
+        kill -TERM "$agent_pid" 2>/dev/null || true
+    fi
+
+    rm -f -- "$workdir/ssh-askpass" "$workdir/agent.sock"
+    rmdir "$workdir" 2>/dev/null || true
+
+    printf '\nRex YubiKey session closed.\n'
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# Native macOS PIN dialog
+cat > "$workdir/ssh-askpass" <<'ASKPASS'
+#!/bin/sh
+
+case "${SSH_ASKPASS_PROMPT:-}" in
+    none) exit 0 ;;
+esac
+
+case "$1" in
+    "Enter PIN"*) ;;
+    *) exit 1 ;;
+esac
+
+exec /usr/bin/osascript - "$1" <<'APPLESCRIPT'
+on run argv
+    set response to display dialog (item 1 of argv) ¬
+        default answer "" ¬
+        with title "YubiKey - SSH" ¬
+        with icon caution ¬
+        with hidden answer ¬
+        buttons {"Cancelar", "Confirmar"} ¬
+        default button "Confirmar" ¬
+        cancel button "Cancelar"
+    return text returned of response
+end run
+APPLESCRIPT
+ASKPASS
+
+chmod 700 "$workdir/ssh-askpass"
+
+# Avoid inheriting another agent or Askpass configuration
+unset SSH_AUTH_SOCK SSH_AGENT_PID
+unset SSH_ASKPASS SSH_ASKPASS_REQUIRE
+
+agent_output=$(
+    SSH_ASKPASS="$workdir/ssh-askpass" \
+    SSH_ASKPASS_REQUIRE=force \
+    "$ssh_agent" -a "$workdir/agent.sock" -s
+)
+
+eval "$agent_output"
+agent_pid="$SSH_AGENT_PID"
+
+# Load and validate the hardware-backed identity
+"$ssh_add" -t "$ttl" "$key"
+
+printf '\nServer:   %s\n' "$server"
+printf 'Identity: %s\n' "$identity"
+printf 'Lifetime: %s\n' "$ttl"
+
+printf '\nTesting YubiKey signature...\n'
+"$ssh_add" -T "$key.pub"
+
+printf '\nStarting Rex agent forwarding...\n'
+printf 'Press Ctrl+C to stop.\n\n'
+
+env -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE \
+    rex --server "$server" forward ssh-agent

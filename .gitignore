@@ -44,3 +44,9 @@
 .env.*
 *.pem
 *.key
+
+# Local executables - allowlist
+/.local/*
+!/.local/bin/
+/.local/bin/*
+!/.local/bin/rex-yubikey
