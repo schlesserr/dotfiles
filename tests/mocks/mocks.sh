@@ -42,6 +42,16 @@ case "$name" in
         case "${1:-}" in
             -T)
                 shift
+                # Failure modes of the query itself (database error, lock...).
+                if [ -n "${MOCK_PACMAN_T_EXIT:-}" ]; then
+                    printf 'error: failed to initialize alpm library\n' >&2
+                    exit "$MOCK_PACMAN_T_EXIT"
+                fi
+                [ "${MOCK_PACMAN_T_SILENT127:-0}" = 1 ] && exit 127
+                if [ -n "${MOCK_PACMAN_T_GARBAGE:-}" ]; then
+                    printf '%s\n' "$MOCK_PACMAN_T_GARBAGE"
+                    exit 127
+                fi
                 missing=0
                 for p in "$@"; do
                     [ "$p" = "--" ] && continue
@@ -61,7 +71,16 @@ case "$name" in
                 in_list "$fix/pacman-sync" "${1:-}" || exit 1
                 ;;
             -S|-Syu|-Su)
-                exit "${MOCK_PACMAN_EXIT:-0}"
+                # On success the requested packages become "installed".
+                rc="${MOCK_PACMAN_EXIT:-0}"
+                if [ "$rc" -eq 0 ]; then
+                    shift
+                    for p in "$@"; do
+                        case "$p" in -*) continue ;; esac
+                        in_list "$fix/pacman-installed" "$p" || printf '%s\n' "$p" >> "$fix/pacman-installed"
+                    done
+                fi
+                exit "$rc"
                 ;;
             *)
                 exit 1

@@ -47,13 +47,15 @@ Estação Arch atual: `--profile essential,development,desktop,system` (acrescen
 
 ### Política de atualização
 
-- Arch é rolling release: os manifestos expressam intenção, não versões. Faça `sudo pacman -Syu` regularmente. O bootstrap usa `pacman -S --needed` (sem refresh) e nunca `-Sy` seguido de instalação seletiva. `--sync-upgrade` usa `pacman -Syu --needed` (atualização completa).
+- Arch é rolling release: os manifestos expressam intenção, não versões. Faça `sudo pacman -Syu` regularmente. O bootstrap usa `pacman -S --needed` (sem refresh) e nunca `-Sy` seguido de instalação seletiva. `--sync-upgrade` executa uma atualização completa: `pacman -Syu --needed -- <faltantes>` ou, se nada faltar, `pacman -Syu` (a atualização nunca é pulada). Não combina com `--skip-packages`.
 - Homebrew: `brew bundle install --no-upgrade --file=…`; atualizações são decisão sua (`brew upgrade`). Nunca `cleanup`, `autoremove` ou `update` implícito pelo script (o próprio `brew` pode fazer auto-update conforme sua configuração).
 - `gvim` (Arch) conflita com `vim`: se `vim` estiver instalado, o pacman pergunta se deve substituí-lo.
 
 ## doctor.sh
 
-Somente leitura: sem instalar, escrever, atualizar bancos, sudo, rede, alterar serviços ou acionar a YubiKey. Não executa `brew` (consulta `Cellar/` e `Caskroom/`), usa `pacman -T` (banco local), `stow -n` (simulação), `systemctl is-*` e `loginctl show-user` (consultas). Chaves SSH: apenas existência e permissões; o conteúdo nunca é lido.
+Somente leitura: sem instalar, escrever, atualizar bancos, sudo, rede, alterar serviços ou acionar a YubiKey. Não executa `brew` (consulta `Cellar/` e `Caskroom/`), usa `pacman -T` (banco local), `stow -n` (simulação isolada de `~/.stowrc`, ver `docs/ARCHITECTURE.md` §6), `systemctl is-*` e `loginctl show-user` (consultas). Chaves SSH: apenas existência e permissões; o conteúdo nunca é lido.
+
+`pacman -T`: saída 0 = nada falta; 127 = a lista impressa falta; qualquer outro código (banco ilegível, lock…), 127 sem lista ou nomes não pedidos = **consulta falhou**, reportada como FAIL (nunca como "instalado"). O bootstrap trata o mesmo caso como erro (saída 1) e recusa o apply antes de qualquer mudança.
 
 | Código | Significado |
 |---|---|
@@ -72,15 +74,15 @@ Estados: `OK`, `WARN` (recomendado/opcional ausente ou aviso conhecido), `FAIL`,
 | `--apply` | executa após digitar `apply` (exige terminal) |
 | `--yes` | dispensa a confirmação do script (pacman/brew continuam perguntando) |
 | `--skip-packages` / `--skip-stow` | pula a fase |
-| `--sync-upgrade` | Arch: `pacman -Syu --needed` |
+| `--sync-upgrade` | Arch: atualização completa (`pacman -Syu`, com `--needed -- <faltantes>` quando há pacotes faltando); sempre executa |
 
 | Código | Significado |
 |---|---|
-| 0 | plano impresso / apply concluído |
-| 1 | uma fase falhou (rode de novo para retomar) |
+| 0 | plano impresso / apply concluído **e** doctor final sem FAIL |
+| 1 | uma fase falhou, a consulta de pacotes falhou, ou o doctor final reportou FAIL (ambiente incompleto; rode de novo para retomar) |
 | 2 | erro de uso |
 | 3 | plataforma não suportada |
-| 4 | recusado: root, conflitos Stow, worktree vinculado, sem confirmação, pré-requisito bloqueante (também em dry-run) |
+| 4 | recusado: root, conflitos Stow, `.stowrc` do repositório fora da allowlist, plano Stow com operação diferente de `LINK`/`MKDIR`, worktree vinculado, sem confirmação, pré-requisito bloqueante (também em dry-run) |
 
 Fases do apply: pacotes → Stow (revalidado imediatamente antes; conflito aborta sem criar nenhum link) → doctor. Log em `${XDG_STATE_HOME:-~/.local/state}/dotfiles/bootstrap-*.log`. Não há rollback automático de pacotes.
 

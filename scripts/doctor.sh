@@ -122,9 +122,13 @@ check_arch_profile() {
         dot_report FAIL "Manifest for profile $profile is invalid (run scripts/validate-manifests.sh)"
         return
     fi
-    # pacman -T only reads the local database. Exit 127 means "missing".
+    # pacman -T only reads the local database. A failed query is a FAIL,
+    # never "nothing missing" (see dot_pacman_missing).
     # shellcheck disable=SC2086
-    missing=$(LC_ALL=C pacman -T -- $pkgs 2>/dev/null || true)
+    if ! missing=$(dot_pacman_missing $pkgs 2>/dev/null); then
+        dot_report FAIL "Profile $profile: package query failed (pacman -T error); installation state unknown"
+        return
+    fi
     missing=$(printf '%s\n' "$missing" | sed '/^$/d' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
     if [ -z "$missing" ]; then
         dot_report OK "Profile $profile: all $(printf '%s\n' "$pkgs" | wc -l | tr -d ' ') packages installed"
@@ -186,13 +190,16 @@ if [ "$DOT_OS" = "arch" ]; then
     fi
     if has_profile desktop; then
         # Desktop requirements that only exist in the AUR.
-        if LC_ALL=C pacman -T -- betterlockscreen >/dev/null 2>&1; then
+        if ! aur_missing=$(dot_pacman_missing betterlockscreen 2>/dev/null); then
+            dot_report FAIL "betterlockscreen: package query failed (pacman -T error)"
+        elif [ -z "$aur_missing" ]; then
             dot_report OK "betterlockscreen (AUR) installed"
         else
             dot_report WARN "betterlockscreen (AUR, manual) missing: i3 lock and wallpaper bindings will fail"
         fi
-        if LC_ALL=C pacman -T -- nerd-fonts-complete-mono-glyphs >/dev/null 2>&1 ||
-           LC_ALL=C pacman -T -- ttf-firacode-nerd >/dev/null 2>&1; then
+        if ! font_missing=$(dot_pacman_missing nerd-fonts-complete-mono-glyphs ttf-firacode-nerd 2>/dev/null); then
+            dot_report FAIL "FiraCode Nerd Font: package query failed (pacman -T error)"
+        elif [ "$(printf '%s\n' "$font_missing" | sed '/^$/d' | wc -l | tr -d ' ')" -lt 2 ]; then
             dot_report OK "FiraCode Nerd Font Mono provider installed (i3 font)"
         else
             dot_report WARN "No FiraCode Nerd Font provider: install ttf-firacode-nerd or the AUR font"
@@ -271,13 +278,14 @@ fi
 
 dot_section "Dotfiles (Stow)"
 
-for f in "$HOME/.stow-global-ignore" "$REPO/.stow-local-ignore"; do
-    if [ -e "$f" ]; then
-        dot_report WARN "$f exists: it replaces Stow's default ignore list (README, .git…)"
-    fi
-done
-if [ -e "$HOME/.stowrc" ]; then
-    dot_report WARN "$HOME/.stowrc exists and adds options to every stow run"
+if [ -e "$HOME/.stow-global-ignore" ]; then
+    dot_report WARN "$HOME/.stow-global-ignore exists: ignored by doctor/bootstrap, but it replaces Stow's default ignore list in manual stow runs"
+fi
+if [ -e "$REPO/.stow-local-ignore" ]; then
+    dot_report WARN "$REPO/.stow-local-ignore exists: it replaces Stow's default ignore list (README, .git…)"
+fi
+if [ -e "$HOME/.stowrc" ] || [ -L "$HOME/.stowrc" ]; then
+    dot_report WARN "$HOME/.stowrc exists: ignored by doctor/bootstrap, but it changes every manual stow run (look for an adopt option there)"
 fi
 if [ -e "$REPO/base.sh" ]; then
     dot_report WARN "Obsolete base.sh present: never execute it (see docs/recovery.md)"
@@ -301,18 +309,26 @@ if command -v stow >/dev/null 2>&1; then
     done <<IGN
 $(dot_stow_platform_ignores "$DOT_OS")
 IGN
-    # Simulation only (-n). Run from the repository so its .stowrc applies.
-    stow_out=$(cd "$REPO" && stow -n -v --dir="$REPO" --target="$HOME" ${stow_ignores[@]+"${stow_ignores[@]}"} . 2>&1) && stow_rc=0 || stow_rc=$?
-    pending=$(printf '%s\n' "$stow_out" | sed -n 's/^LINK: \([^ ]*\) =>.*/\1/p' | LC_ALL=C sort)
-    conflicts=$(printf '%s\n' "$stow_out" | sed -n 's/^  \* //p' | LC_ALL=C sort)
-    if [ "$stow_rc" -ne 0 ] || [ -n "$conflicts" ]; then
-        dot_report FAIL "Stow conflicts ($(printf '%s\n' "$conflicts" | sed '/^$/d' | wc -l | tr -d ' ')); bootstrap would refuse to link:"
-        printf '%s\n' "$conflicts" | sed '/^$/d' | sed 's/^/         - /'
-    elif [ -n "$pending" ]; then
-        dot_report WARN "Not linked yet ($(printf '%s\n' "$pending" | wc -l | tr -d ' ')):"
-        printf '%s\n' "$pending" | sed 's/^/         - /'
+    if ! dot_stow_load_options "$REPO" 2>/dev/null; then
+        dot_report FAIL "$REPO/.stowrc holds options outside the allowlist (only --no-folding and --ignore='REGEX'); bootstrap would refuse"
     else
-        dot_report OK "All dotfiles linked to this checkout"
+        # Simulation only (-n), isolated from ~/.stowrc and ./.stowrc.
+        stow_out=$(dot_stow_exec "$REPO" "$HOME" -n -v ${stow_ignores[@]+"${stow_ignores[@]}"} 2>&1) && stow_rc=0 || stow_rc=$?
+        dot_stow_classify "$stow_out"
+        if [ -n "$DOT_STOW_UNEXPECTED" ]; then
+            dot_report FAIL "Stow simulation planned operations other than LINK/MKDIR; bootstrap would refuse:"
+            printf '%s\n' "$DOT_STOW_UNEXPECTED" | sed 's/^/         - /'
+        elif [ "$stow_rc" -ne 0 ] && [ -z "$DOT_STOW_CONFLICTS" ]; then
+            dot_report FAIL "Stow simulation failed (exit $stow_rc): $(printf '%s' "$stow_out" | tail -n 1)"
+        elif [ -n "$DOT_STOW_CONFLICTS" ]; then
+            dot_report FAIL "Stow conflicts ($(printf '%s\n' "$DOT_STOW_CONFLICTS" | sed '/^$/d' | wc -l | tr -d ' ')); bootstrap would refuse to link:"
+            printf '%s\n' "$DOT_STOW_CONFLICTS" | sed '/^$/d' | sed 's/^/         - /'
+        elif [ -n "$DOT_STOW_PENDING" ]; then
+            dot_report WARN "Not linked yet ($(printf '%s\n' "$DOT_STOW_PENDING" | wc -l | tr -d ' ')):"
+            printf '%s\n' "$DOT_STOW_PENDING" | sed 's/^/         - /'
+        else
+            dot_report OK "All dotfiles linked to this checkout"
+        fi
     fi
 else
     dot_report SKIP "stow not installed: link state not checked"

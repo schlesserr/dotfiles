@@ -10,11 +10,13 @@
 # `stow --adopt` or overwrites existing files.
 #
 # Exit codes:
-#   0  plan printed (dry-run) / apply finished
-#   1  a step failed (re-run to resume: every phase is idempotent)
+#   0  plan printed (dry-run) / apply finished and the final doctor passed
+#   1  a step failed, a package query failed, or the final doctor reported
+#      FAIL (re-run to resume: every phase is idempotent)
 #   2  usage error
 #   3  unsupported platform
-#   4  refused: root user, Stow conflicts, linked worktree, no confirmation
+#   4  refused: root user, Stow conflicts or unsafe Stow options, linked
+#      worktree, no confirmation
 
 set -euo pipefail
 
@@ -36,11 +38,13 @@ Options:
                    pacman and brew still ask their own questions.
   --skip-packages  Do not install packages
   --skip-stow      Do not link dotfiles
-  --sync-upgrade   Arch: use `pacman -Syu --needed` (full system upgrade)
-                   instead of `pacman -S --needed`
+  --sync-upgrade   Arch: run a full system upgrade (`pacman -Syu`), also
+                   installing missing packages (`--needed`). Runs even when
+                   nothing is missing. Not combinable with --skip-packages.
   --help           Show this help
 
-Exit codes: 0 ok, 1 step failed, 2 usage, 3 unsupported platform, 4 refused.
+Exit codes: 0 ok, 1 step failed / query failed / final doctor FAIL,
+2 usage, 3 unsupported platform, 4 refused.
 HELP
 }
 
@@ -88,6 +92,9 @@ fi
 if [ "$skip_packages" -eq 1 ] && [ "$skip_stow" -eq 1 ]; then
     dot_die "$EXIT_USAGE" "--skip-packages and --skip-stow together leave nothing to do"
 fi
+if [ "$sync_upgrade" -eq 1 ] && [ "$skip_packages" -eq 1 ]; then
+    dot_die "$EXIT_USAGE" "--sync-upgrade and --skip-packages contradict each other"
+fi
 
 dot_detect_platform
 if [ "$DOT_OS" = "unsupported" ]; then
@@ -99,9 +106,11 @@ fi
 dot_parse_profiles "$DOT_OS" "${profile_arg:-$DOT_DEFAULT_PROFILES}" || exit "$EXIT_USAGE"
 PROFILES="$DOT_PROFILES"
 
-if [ "$(id -u)" -eq 0 ]; then
-    dot_die "$EXIT_REFUSED" "do not run as root; sudo is requested only for package installation"
-fi
+uid=$(id -u 2>/dev/null) || uid=""
+case "$uid" in
+    ''|*[!0-9]*) dot_die "$EXIT_REFUSED" "cannot determine the current user id" ;;
+    0) dot_die "$EXIT_REFUSED" "do not run as root; sudo is requested only for package installation" ;;
+esac
 
 case "$DOT_OS:$DOT_MACHINE" in
     macos:arm64) BREW_PREFIX="${HOMEBREW_PREFIX:-/opt/homebrew}" ;;
@@ -118,7 +127,9 @@ PLAN_BLOCKERS=()          # reasons an --apply would be refused
 PLAN_WARNINGS=()
 STOW_PENDING=""
 STOW_CONFLICTS=""
-STOW_STATE="unknown"      # clean | pending | conflicts | unavailable | skipped
+STOW_UNEXPECTED=""
+STOW_STATE="unknown"      # clean | pending | conflicts | unsafe | invalid | unavailable | skipped
+QUERY_FAILED=0            # a package query failed: state unknown, exit 1
 
 add_manual()   { PLAN_MANUAL+=("$*"); }
 add_blocker()  { PLAN_BLOCKERS+=("$*"); }
@@ -133,9 +144,14 @@ plan_arch_packages() {
     for profile in $PROFILES; do
         manifest=$(dot_profile_manifest "$REPO" arch "$profile")
         pkgs=$(dot_manifest_read "$manifest") || dot_die "$EXIT_FAIL" "invalid manifest $manifest (run scripts/validate-manifests.sh)"
-        # Local database query only (no refresh). Exit 127 = something missing.
+        # Local database query only (no refresh). A failed query is never
+        # read as "nothing missing" (see dot_pacman_missing).
         # shellcheck disable=SC2086
-        missing=$(LC_ALL=C pacman -T -- $pkgs 2>/dev/null || true)
+        if ! missing=$(dot_pacman_missing $pkgs); then
+            QUERY_FAILED=1
+            add_blocker "package query failed for profile $profile (pacman -T): installation state unknown"
+            continue
+        fi
         missing=$(printf '%s\n' "$missing" | sed '/^$/d' | tr '\n' ' ' | sed 's/ $//')
         [ -n "$missing" ] || continue
         if dot_profile_is_manual arch "$profile"; then
@@ -157,7 +173,7 @@ plan_arch_packages() {
         case "$seen" in *" $p "*) ;; *) seen="$seen$p "; out="${out:+$out }$p" ;; esac
     done
     PLAN_PKG_ARCH="$out"
-    if [ -n "$PLAN_PKG_ARCH" ] && ! command -v sudo >/dev/null 2>&1; then
+    if { [ -n "$PLAN_PKG_ARCH" ] || [ "$sync_upgrade" -eq 1 ]; } && ! command -v sudo >/dev/null 2>&1; then
         add_blocker "sudo not found (needed to install packages)"
     fi
 }
@@ -207,9 +223,10 @@ $(dot_stow_platform_ignores "$DOT_OS")
 IGN
 
 stow_run() {
-    # stow_run [extra stow args...] — always explicit --dir/--target, run
-    # from the repository so its .stowrc is honoured.
-    (cd "$REPO" && stow --dir="$REPO" --target="$HOME" ${STOW_IGNORES[@]+"${STOW_IGNORES[@]}"} "$@" .)
+    # stow_run [extra stow args...] — validated repository options only,
+    # isolated from ~/.stowrc, ./.stowrc and ~/.stow-global-ignore
+    # (see dot_stow_exec in scripts/lib/common.sh).
+    dot_stow_exec "$REPO" "$HOME" ${STOW_IGNORES[@]+"${STOW_IGNORES[@]}"} "$@"
 }
 
 plan_stow() {
@@ -224,14 +241,30 @@ plan_stow() {
     if [ "$REPO" != "$HOME/.dotfiles" ]; then
         add_warning "repository is not at ~/.dotfiles: links will point to $REPO"
     fi
+    if [ -e "$HOME/.stowrc" ] || [ -L "$HOME/.stowrc" ]; then
+        add_warning "$HOME/.stowrc is ignored by this script; it still changes manual stow runs (look for an adopt option there)"
+    fi
+    if [ -e "$HOME/.stow-global-ignore" ]; then
+        add_warning "$HOME/.stow-global-ignore is ignored by this script; it still changes manual stow runs"
+    fi
+    if ! dot_stow_load_options "$REPO"; then
+        STOW_STATE="invalid"
+        add_blocker "$REPO/.stowrc holds options outside the allowlist (only --no-folding and --ignore='REGEX')"
+        return
+    fi
     if ! command -v stow >/dev/null 2>&1; then
         STOW_STATE="unavailable"
         return
     fi
     out=$(stow_run -n -v 2>&1) && rc=0 || rc=$?
-    STOW_PENDING=$(printf '%s\n' "$out" | sed -n 's/^LINK: \([^ ]*\) =>.*/\1/p' | LC_ALL=C sort)
-    STOW_CONFLICTS=$(printf '%s\n' "$out" | sed -n 's/^  \* //p' | LC_ALL=C sort)
-    if [ "$rc" -ne 0 ] || [ -n "$STOW_CONFLICTS" ]; then
+    dot_stow_classify "$out"
+    STOW_PENDING="$DOT_STOW_PENDING"
+    STOW_CONFLICTS="$DOT_STOW_CONFLICTS"
+    STOW_UNEXPECTED="$DOT_STOW_UNEXPECTED"
+    if [ -n "$STOW_UNEXPECTED" ]; then
+        STOW_STATE="unsafe"
+        add_blocker "Stow simulation planned operations other than LINK/MKDIR (only new links are ever created)"
+    elif [ "$rc" -ne 0 ] || [ -n "$STOW_CONFLICTS" ]; then
         STOW_STATE="conflicts"
         [ -n "$STOW_CONFLICTS" ] || STOW_CONFLICTS="stow simulation failed: $(printf '%s' "$out" | tail -n 1)"
         add_blocker "Stow conflicts: move or remove the listed files yourself (never --adopt)"
@@ -294,11 +327,18 @@ fi
 # ---------------------------------------------------------------- report --
 
 pkg_command_arch() {
-    if [ "$sync_upgrade" -eq 1 ]; then
+    if [ "$sync_upgrade" -eq 1 ] && [ -n "$PLAN_PKG_ARCH" ]; then
         printf 'sudo pacman -Syu --needed -- %s' "$PLAN_PKG_ARCH"
+    elif [ "$sync_upgrade" -eq 1 ]; then
+        printf 'sudo pacman -Syu'
     else
         printf 'sudo pacman -S --needed -- %s' "$PLAN_PKG_ARCH"
     fi
+}
+
+arch_package_step() {
+    # True when the Arch package phase has something to run.
+    [ -n "$PLAN_PKG_ARCH" ] || [ "$sync_upgrade" -eq 1 ]
 }
 
 print_plan() {
@@ -313,14 +353,18 @@ print_plan() {
     if [ "$skip_packages" -eq 1 ]; then
         printf '   skipped (--skip-packages)\n'
     elif [ "$DOT_OS" = "arch" ]; then
-        if [ -n "$PLAN_PKG_ARCH" ]; then
+        if [ "$QUERY_FAILED" -eq 1 ]; then
+            printf '   UNKNOWN: the package query failed (see BLOCKED below)\n'
+        fi
+        if arch_package_step; then
             printf '   %s\n' "$(pkg_command_arch)"
             if [ "$sync_upgrade" -eq 0 ]; then
                 printf '   note: no database refresh; run a full `sudo pacman -Syu` first if packages are not found\n'
             else
                 printf '   note: --sync-upgrade performs a FULL system upgrade\n'
+                [ -n "$PLAN_PKG_ARCH" ] || printf '   (nothing missing: upgrade only)\n'
             fi
-        else
+        elif [ "$QUERY_FAILED" -eq 0 ]; then
             printf '   nothing to install\n'
         fi
     else
@@ -345,6 +389,13 @@ print_plan() {
         conflicts)
             printf '   CONFLICTS (nothing will be linked):\n'
             printf '%s\n' "$STOW_CONFLICTS" | sed 's/^/     ! /'
+            ;;
+        unsafe)
+            printf '   UNSAFE: Stow would do more than create links (nothing will be linked):\n'
+            printf '%s\n' "$STOW_UNEXPECTED" | sed 's/^/     ! /'
+            ;;
+        invalid)
+            printf '   INVALID repository .stowrc (nothing will be linked)\n'
             ;;
     esac
 
@@ -375,12 +426,16 @@ print_plan
 
 if [ "$apply" -eq 0 ]; then
     printf '\nDry-run only. Re-run with --apply to execute.\n'
+    [ "$QUERY_FAILED" -eq 0 ] || exit "$EXIT_FAIL"
     [ "${#PLAN_BLOCKERS[@]}" -eq 0 ] || exit "$EXIT_REFUSED"
     exit "$EXIT_OK"
 fi
 
 # ----------------------------------------------------------------- apply --
 
+if [ "$QUERY_FAILED" -eq 1 ]; then
+    dot_die "$EXIT_FAIL" "package query failed: apply refused before any change"
+fi
 if [ "${#PLAN_BLOCKERS[@]}" -gt 0 ]; then
     dot_die "$EXIT_REFUSED" "apply refused before any change (see BLOCKED above)"
 fi
@@ -412,12 +467,14 @@ step_fail() {
 
 # Phase: packages
 if [ "$skip_packages" -eq 0 ]; then
-    if [ "$DOT_OS" = "arch" ] && [ -n "$PLAN_PKG_ARCH" ]; then
+    if [ "$DOT_OS" = "arch" ] && arch_package_step; then
         log "packages: $(pkg_command_arch)"
         printf '\n==> %s\n' "$(pkg_command_arch)"
         # shellcheck disable=SC2086
-        if [ "$sync_upgrade" -eq 1 ]; then
+        if [ "$sync_upgrade" -eq 1 ] && [ -n "$PLAN_PKG_ARCH" ]; then
             sudo pacman -Syu --needed -- $PLAN_PKG_ARCH || step_fail "pacman -Syu --needed"
+        elif [ "$sync_upgrade" -eq 1 ]; then
+            sudo pacman -Syu || step_fail "pacman -Syu"
         else
             sudo pacman -S --needed -- $PLAN_PKG_ARCH || step_fail "pacman -S --needed"
         fi
@@ -442,6 +499,11 @@ if [ "$skip_stow" -eq 0 ]; then
             printf '%s\n' "$STOW_CONFLICTS" | sed 's/^/  ! /' >&2
             dot_die "$EXIT_REFUSED" "Stow conflicts appeared; nothing was linked"
             ;;
+        unsafe|invalid)
+            log "stow: unsafe or invalid Stow configuration at apply time ($STOW_STATE)"
+            printf '%s\n' "$STOW_UNEXPECTED" | sed '/^$/d' | sed 's/^/  ! /' >&2
+            dot_die "$EXIT_REFUSED" "Stow would do more than create links; nothing was linked"
+            ;;
         clean)
             printf '\n==> dotfiles already linked\n'
             log "stow: nothing to do"
@@ -449,7 +511,9 @@ if [ "$skip_stow" -eq 0 ]; then
         pending)
             printf '\n==> linking dotfiles into %s\n' "$HOME"
             log "stow: linking $(printf '%s\n' "$STOW_PENDING" | wc -l | tr -d ' ') file(s)"
-            stow_run || step_fail "stow"
+            stow_out=$(stow_run -v 2>&1) || { printf '%s\n' "$stow_out" >&2; step_fail "stow"; }
+            dot_stow_classify "$stow_out"
+            [ -z "$DOT_STOW_UNEXPECTED$DOT_STOW_CONFLICTS" ] || step_fail "stow reported unexpected operations: $DOT_STOW_UNEXPECTED$DOT_STOW_CONFLICTS"
             plan_stow
             [ "$STOW_STATE" = "clean" ] || step_fail "post-link verification (state: $STOW_STATE)"
             log "stow: done"
@@ -465,9 +529,14 @@ printf '\n==> doctor (read-only)\n'
 doctor_rc=0
 bash "$REPO/scripts/doctor.sh" --profile "$(printf '%s' "$PROFILES" | tr ' ' ',')" || doctor_rc=$?
 log "doctor exit=$doctor_rc"
-log "finished"
-printf '\nBootstrap finished. Doctor exit code: %s. Log: %s\n' "$doctor_rc" "$LOG_FILE"
 if [ "${#PLAN_MANUAL[@]}" -gt 0 ]; then
     printf 'Manual steps remain (see section 3 of the plan).\n'
 fi
+if [ "$doctor_rc" -ne 0 ]; then
+    log "finished: final doctor reported problems (exit $doctor_rc)"
+    printf '\nBootstrap applied its steps, but the final doctor reported FAIL (exit %s): the environment is NOT complete. Fix the FAIL items above and re-run. Log: %s\n' "$doctor_rc" "$LOG_FILE" >&2
+    exit "$EXIT_FAIL"
+fi
+log "finished"
+printf '\nBootstrap finished. Doctor passed. Log: %s\n' "$LOG_FILE"
 exit "$EXIT_OK"

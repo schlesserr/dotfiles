@@ -305,7 +305,173 @@ dot_brewfile_read() {
     [ "$bad" -eq 0 ]
 }
 
+dot_pacman_missing() {
+    # dot_pacman_missing PKG... -> print the packages that are NOT installed,
+    # one per line, using `pacman -T` (local database only, no refresh).
+    #
+    # pacman -T exits 0 when everything is installed and 127 when something
+    # is missing (printed on stdout). Any other status is a failed query
+    # (database unreadable, lock, bad arguments...): return 1 so callers can
+    # never mistake "query failed" for "nothing missing". 127 without output,
+    # or output that names something we did not ask for, is also a failure.
+    local out rc line
+    out=$(LC_ALL=C pacman -T -- "$@" 2>/dev/null) && rc=0 || rc=$?
+    case "$rc" in
+        0)
+            if [ -n "$out" ]; then
+                dot_err "pacman -T: unexpected output with exit status 0"
+                return 1
+            fi
+            ;;
+        127)
+            if [ -z "$out" ]; then
+                dot_err "pacman -T: exit status 127 without a list of missing packages"
+                return 1
+            fi
+            while IFS= read -r line; do
+                case " $* " in
+                    *" $line "*) ;;
+                    *)
+                        dot_err "pacman -T: unexpected output line"
+                        return 1
+                        ;;
+                esac
+            done <<OUT
+$out
+OUT
+            printf '%s\n' "$out"
+            ;;
+        *)
+            dot_err "pacman -T failed (exit status $rc): installed packages unknown"
+            return 1
+            ;;
+    esac
+}
+
 # ------------------------------------------------------------------ stow --
+#
+# Stow reads options from ~/.stowrc and ./.stowrc and merges them with the
+# command line; --adopt, --override, --defer, --dotfiles, --compat and
+# --simulate given there DO apply (only -D/-R/-S and package names are
+# ignored). ~/.stow-global-ignore replaces the default ignore list. To make
+# every run use exactly the reviewed options, the scripts:
+#   1. accept only `--no-folding` and `--ignore='REGEX'` lines in the
+#      repository .stowrc (dot_stow_load_options) and pass them explicitly;
+#   2. run Stow with HOME=/dev/null (no file can exist below a character
+#      device, so no ~/.stowrc or ~/.stow-global-ignore is read), from "/"
+#      (no ./.stowrc), without PERL5OPT/PERL5LIB/PERLLIB/PERL5DB/STOW_DIR;
+#   3. accept only LINK/MKDIR operations in the simulation output
+#      (dot_stow_classify): MV (--adopt), UNLINK, RMDIR or anything unknown
+#      blocks the run.
+
+DOT_STOW_OPTS=()
+
+dot_stow_load_options() {
+    # dot_stow_load_options REPO -> DOT_STOW_OPTS from REPO/.stowrc; 1 when
+    # the file is missing, a symlink, or holds anything outside the allowlist.
+    local file="$1/.stowrc" line re n=0 bad=0 folding=0
+    DOT_STOW_OPTS=()
+    if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        dot_err "$file: missing, unreadable or a symlink"
+        return 1
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        case "$line" in
+            '')
+                ;;
+            --no-folding)
+                folding=1
+                DOT_STOW_OPTS+=("--no-folding")
+                ;;
+            "--ignore='"*"'")
+                re="${line#"--ignore='"}"
+                re="${re%"'"}"
+                case "$re" in
+                    ''|*"'"*)
+                        dot_err "$file:$n: malformed --ignore"
+                        bad=1
+                        ;;
+                    *)
+                        DOT_STOW_OPTS+=("--ignore=$re")
+                        ;;
+                esac
+                ;;
+            *)
+                dot_err "$file:$n: option not allowed (only --no-folding and --ignore='REGEX')"
+                bad=1
+                ;;
+        esac
+    done < "$file"
+    if [ "$folding" -ne 1 ]; then
+        dot_err "$file: --no-folding is required"
+        bad=1
+    fi
+    [ "$bad" -eq 0 ]
+}
+
+dot_stow_exec() {
+    # dot_stow_exec REPO TARGET [STOW ARGS...] -> run GNU Stow on package "."
+    # of REPO into TARGET with DOT_STOW_OPTS plus ARGS, isolated from every
+    # resource file and Perl/Stow environment hook (see above).
+    local repo="$1" target="$2"
+    shift 2
+    if [ -e /.stowrc ] || [ -L /.stowrc ]; then
+        dot_err "/.stowrc exists: refusing to run stow"
+        return 125
+    fi
+    (
+        cd / || exit 125
+        exec env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL5DB -u STOW_DIR HOME=/dev/null \
+            stow --dir="$repo" --target="$target" \
+            ${DOT_STOW_OPTS[@]+"${DOT_STOW_OPTS[@]}"} "$@" .
+    )
+}
+
+dot_stow_classify() {
+    # dot_stow_classify OUTPUT (of `stow -v`, simulated or not) -> sets
+    #   DOT_STOW_PENDING     LINK targets, sorted
+    #   DOT_STOW_CONFLICTS   conflict descriptions ("  * " lines), sorted
+    #   DOT_STOW_UNEXPECTED  every other operation or unknown line (MV from
+    #                        --adopt, UNLINK, RMDIR, ...): never acceptable
+    local line item
+    DOT_STOW_PENDING=""
+    DOT_STOW_CONFLICTS=""
+    DOT_STOW_UNEXPECTED=""
+    while IFS= read -r line; do
+        case "$line" in
+            '')
+                ;;
+            'LINK: '*' => '*)
+                item="${line#"LINK: "}"
+                item="${item%%" => "*}"
+                DOT_STOW_PENDING="${DOT_STOW_PENDING:+$DOT_STOW_PENDING
+}$item"
+                ;;
+            'MKDIR: '*|'WARNING: in simulation mode so not modifying filesystem.'|'All operations aborted.')
+                ;;
+            'WARNING! stowing '*' would cause conflicts:')
+                ;;
+            '  * '*)
+                DOT_STOW_CONFLICTS="${DOT_STOW_CONFLICTS:+$DOT_STOW_CONFLICTS
+}${line#"  * "}"
+                ;;
+            *)
+                DOT_STOW_UNEXPECTED="${DOT_STOW_UNEXPECTED:+$DOT_STOW_UNEXPECTED
+}$line"
+                ;;
+        esac
+    done <<OUT
+$1
+OUT
+    if [ -n "$DOT_STOW_PENDING" ]; then
+        DOT_STOW_PENDING=$(printf '%s\n' "$DOT_STOW_PENDING" | LC_ALL=C sort)
+    fi
+    if [ -n "$DOT_STOW_CONFLICTS" ]; then
+        DOT_STOW_CONFLICTS=$(printf '%s\n' "$DOT_STOW_CONFLICTS" | LC_ALL=C sort)
+    fi
+    return 0
+}
 
 dot_stow_platform_ignores() {
     # Extra --ignore arguments per platform, one per line.

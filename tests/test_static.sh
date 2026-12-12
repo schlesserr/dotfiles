@@ -50,11 +50,35 @@ assert_eq "" "$(code_only scripts/doctor.sh | grep -n 'sudo ' | grep -v 'sudo\b.
 assert_eq "" "$(code_only scripts/validate-manifests.sh | grep -n 'sudo' || true)" "validator never calls sudo"
 sudo_lines=$(code_only scripts/bootstrap.sh | grep -nE '^\s*sudo ' | sed 's/^[0-9]*://' | sed 's/^ *//' | LC_ALL=C sort -u)
 assert_eq "sudo pacman -S --needed -- \$PLAN_PKG_ARCH || step_fail \"pacman -S --needed\"
-sudo pacman -Syu --needed -- \$PLAN_PKG_ARCH || step_fail \"pacman -Syu --needed\"" "$sudo_lines" "bootstrap: sudo only for pacman --needed"
+sudo pacman -Syu --needed -- \$PLAN_PKG_ARCH || step_fail \"pacman -Syu --needed\"
+sudo pacman -Syu || step_fail \"pacman -Syu\"" "$sudo_lines" "bootstrap: sudo only for pacman -S --needed / -Syu"
 
 # .stowrc: every regex quoted (stow parses it with shellwords).
 unquoted=$(grep -vE "^--no-folding$|^--ignore='[^']+'$" .stowrc || true)
 assert_eq "" "$unquoted" ".stowrc: only --no-folding and single-quoted --ignore lines"
+
+# Audit regressions (PR #1): single, isolated entry points.
+stow_calls=$(grep -nE '(^|[;&|( ])stow +-' $SCRIPTS | grep -vE ':[0-9]+:[[:space:]]*#' | grep -vE 'dot_(report|err|die)|add_(warning|blocker|manual)|printf|step_fail|log ' || true)
+assert_eq "scripts/lib/common.sh" "$(printf '%s\n' "$stow_calls" | cut -d: -f1 | sort -u)" "H03 stow is executed only by dot_stow_exec (common.sh)"
+assert_contains "$(sed -n '/^dot_stow_exec()/,/^}/p' scripts/lib/common.sh)" "HOME=/dev/null" "H03 dot_stow_exec neutralises ~/.stowrc"
+assert_contains "$(sed -n '/^dot_stow_exec()/,/^}/p' scripts/lib/common.sh)" "cd / " "H03 dot_stow_exec avoids ./.stowrc"
+pt_calls=$(grep -nE 'pacman -T' $SCRIPTS | grep -vE ':[0-9]+:[[:space:]]*#' | grep -vE 'dot_(report|err)|add_blocker|printf' || true)
+assert_eq "scripts/lib/common.sh" "$(printf '%s\n' "$pt_calls" | cut -d: -f1 | sort -u)" "H04 pacman -T is executed only by dot_pacman_missing"
+assert_eq "" "$(for f in scripts/doctor.sh scripts/bootstrap.sh scripts/lib/common.sh; do code_only "$f"; done | grep -nE 'pacman -T[^|]*\|\| *true' || true)" "H04 no pacman -T result masked with || true"
+
+# CI workflow: read-only token, pinned actions, no secrets, unprivileged
+# Arch run, /bin/bash 3.2 on macOS, ShellCheck.
+WF=.github/workflows/tests.yml
+if [ -f "$WF" ]; then t_pass "CI workflow present"; else t_fail "CI workflow present"; fi
+wf=$(cat "$WF" 2>/dev/null)
+assert_contains "$wf" "permissions:
+  contents: read" "CI token is read-only"
+assert_eq "" "$(grep -nE 'uses: ' "$WF" | grep -vE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}( |$)' || true)" "CI actions pinned by full commit SHA"
+assert_eq "" "$(grep -nE 'secrets\.|pull_request_target' "$WF" || true)" "CI uses no secrets and no pull_request_target"
+assert_contains "$wf" "runuser -u tester" "CI runs the Arch suite as an unprivileged user"
+assert_contains "$wf" 'ln -s /bin/bash' "CI runs the macOS suite with /bin/bash"
+assert_contains "$wf" 'BASH_VERSINFO[0]}" -eq 3' "CI asserts Bash 3.2 on macOS"
+assert_contains "$wf" "shellcheck -x" "CI runs ShellCheck"
 
 # Whitespace and secrets hygiene in this change.
 assert_eq "" "$(git -C "$T_REPO" diff --check 504d2d4 -- . 2>/dev/null || true)" "git diff --check against baseline"

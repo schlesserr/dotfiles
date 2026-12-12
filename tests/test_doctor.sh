@@ -167,7 +167,7 @@ mkdir -p "$T_TMP/elsewhere/vim"
 ln -s "$T_TMP/elsewhere/vim" "$HOME/.vim.tmp"
 mkdir -p "$HOME/.local/bin"
 ln -s "$REPO/.local/bin/rex-yubikey" "$HOME/.local/bin/rex-yubikey"
-rm -rf "$HOME/.config"
+t_rm "$HOME/.config"
 ln -s "$T_TMP/elsewhere" "$HOME/.config"
 snapshot_before
 run_doctor
@@ -222,14 +222,57 @@ assert_no_side_effects "macOS complete"
 calls=$(grep -E '^brew ' "$MOCK_LOG" || true)
 assert_eq "" "$calls" "brew never executed by doctor"
 
-rm -rf "$HOMEBREW_PREFIX/Cellar/openssh" "$HOMEBREW_PREFIX/bin/ssh-agent"
+t_rm "$HOMEBREW_PREFIX/Cellar/openssh" "$HOMEBREW_PREFIX/bin/ssh-agent"
 run_doctor
 assert_eq 1 "$rc" "macOS without Homebrew OpenSSH exits 1"
 assert_contains "$out" "Homebrew OpenSSH missing" "missing Homebrew OpenSSH is FAIL"
 assert_contains "$out" "missing brew:openssh" "openssh missing from essential profile"
 
-rm -rf "$HOMEBREW_PREFIX/bin/brew"
+t_rm "$HOMEBREW_PREFIX/bin/brew"
 run_doctor
 assert_contains "$out" "Homebrew not found" "missing Homebrew reported"
+
+# ----------------------------------- H04: failed package query is a FAIL ---
+arch_complete_env() {
+    t_sandbox; setup_repo; t_as_arch
+    t_restrict_path stow git vim zsh fzf fd rg bat eza zoxide
+    t_pacman_installed $(all_pkgs essential development desktop) betterlockscreen nerd-fonts-complete-mono-glyphs
+    fake_user_env
+    stow_home arch
+}
+for mode in "MOCK_PACMAN_T_EXIT=1" "MOCK_PACMAN_T_SILENT127=1" "MOCK_PACMAN_T_GARBAGE=not-requested"; do
+    arch_complete_env
+    export "${mode?}"
+    snapshot_before
+    run_doctor --profile essential,development,desktop
+    assert_eq 1 "$rc" "H04 doctor exits 1 when pacman -T fails ($mode)"
+    assert_contains "$out" "[FAIL] Profile essential: package query failed" "H04 profile query failure is FAIL ($mode)"
+    assert_contains "$out" "[FAIL] betterlockscreen: package query failed" "H04 AUR query failure is FAIL ($mode)"
+    assert_not_contains "$out" "Profile essential: all" "H04 failed query never reported as installed ($mode)"
+    assert_no_side_effects "H04 $mode"
+    unset MOCK_PACMAN_T_EXIT MOCK_PACMAN_T_SILENT127 MOCK_PACMAN_T_GARBAGE
+done
+
+# --------------------------------- H03: ~/.stowrc cannot change the view ---
+arch_complete_env
+t_rm "$HOME/.zshrc"
+printf 'local zshrc\n' > "$HOME/.zshrc"
+printf -- '--adopt\n--ignore=zshrc\n--simulate\n' > "$HOME/.stowrc"
+printf '^\\.zshrc$\n' > "$HOME/.stow-global-ignore"
+snapshot_before
+run_doctor --profile essential,development,desktop
+assert_eq 1 "$rc" "H03 doctor: conflict still detected with --adopt/--ignore in ~/.stowrc"
+assert_contains "$out" "Stow conflicts (1)" "H03 doctor: .zshrc conflict reported, not adopted or ignored"
+assert_contains "$out" ".stowrc exists: ignored by doctor/bootstrap" "H03 doctor: ~/.stowrc reported as ignored"
+assert_contains "$out" ".stow-global-ignore exists: ignored" "H03 doctor: ~/.stow-global-ignore reported as ignored"
+assert_no_side_effects "H03 hostile ~/.stowrc"
+
+arch_complete_env
+printf -- '--adopt\n' >> "$REPO/.stowrc"
+snapshot_before
+run_doctor --profile essential,development,desktop
+assert_eq 1 "$rc" "H03 doctor: repo .stowrc outside the allowlist is FAIL"
+assert_contains "$out" "outside the allowlist" "H03 doctor: allowlist reason given"
+assert_no_side_effects "H03 repo .stowrc"
 
 t_done

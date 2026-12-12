@@ -55,7 +55,7 @@ t_fake_cmd id 0
 run_boot
 assert_eq 4 "$rc" "root is refused"
 assert_contains "$out" "do not run as root" "root refusal explained"
-rm -f "$T_TMP/bin/id"
+t_rm "$T_TMP/bin/id"
 
 # ------------------------------------------------------- Arch dry-run ------
 setup; t_as_arch
@@ -120,7 +120,7 @@ assert_contains "$out" "Nothing is rolled back automatically" "failure explains 
 assert_file_absent "$HOME/.zshrc" "no linking after a failed package step"
 unset MOCK_PACMAN_EXIT
 
-rm -f "$T_TMP/bin/sudo"
+t_rm "$T_TMP/bin/sudo"
 : > "$MOCK_LOG"
 run_boot --apply --yes
 assert_eq 4 "$rc" "missing sudo blocks apply before changes"
@@ -129,7 +129,7 @@ assert_file_absent "$HOME/.zshrc" "nothing linked when blocked"
 
 # stow missing and not planned
 setup; t_as_arch
-rm -f "$T_TMP/sysbin/stow"
+t_rm "$T_TMP/sysbin/stow"
 t_pacman_installed $(all_pkgs essential development | grep -vx stow)
 run_boot --skip-packages
 assert_eq 4 "$rc" "dry-run reports blocked when stow can never be available"
@@ -165,9 +165,7 @@ assert_eq 4 "$rc" "macOS without Homebrew: dry-run BLOCKED"
 assert_contains "$out" "never downloads or pipes installers" "Homebrew install left manual"
 no_changes "macOS without Homebrew"
 
-printf '#!/bin/bash\nprintf "%%s\\n" "brew $*" >> "$MOCK_LOG"\nexit "${MOCK_BREW_EXIT:-0}"\n' > "$HOMEBREW_PREFIX/bin/brew"
-chmod 755 "$HOMEBREW_PREFIX/bin/brew"
-for n in $(dot_brewfile_read "$REPO/packages/macos/Brewfile.essential" | awk '{print $2}'); do t_brew_installed "$n"; done
+t_macos_complete "$REPO" essential
 t_brew_installed node uv
 before_home=$(t_snapshot "$HOME")
 : > "$MOCK_LOG"
@@ -189,9 +187,60 @@ assert_symlink "$HOME/.local/bin/rex-yubikey" "rex-yubikey linked on macOS"
 assert_file_absent "$HOME/.config/i3" "i3 not linked on macOS"
 
 export MOCK_BREW_EXIT=1
-rm -rf "$HOMEBREW_PREFIX/Cellar/gh"
+t_rm "$HOMEBREW_PREFIX/Cellar/gh"
 run_boot --apply --yes --profile essential,development,extras
 assert_eq 1 "$rc" "brew failure exits 1"
 unset MOCK_BREW_EXIT
+
+# ------------------------------- H04: failed package query is not "ok" ---
+for mode in "MOCK_PACMAN_T_EXIT=1" "MOCK_PACMAN_T_SILENT127=1" "MOCK_PACMAN_T_GARBAGE=not-requested"; do
+    setup; t_as_arch
+    t_pacman_installed $(all_pkgs essential development)
+    export "${mode?}"
+    before_home=$(t_snapshot "$HOME")
+    run_boot
+    assert_eq 1 "$rc" "H04 dry-run exits 1 when pacman -T fails ($mode)"
+    assert_contains "$out" "package query failed" "H04 failed query reported ($mode)"
+    assert_not_contains "$out" "nothing to install" "H04 failed query is not 'nothing to install' ($mode)"
+    run_boot --apply --yes
+    assert_eq 1 "$rc" "H04 apply refused when pacman -T fails ($mode)"
+    no_changes "H04 $mode"
+    assert_file_absent "$HOME/.zshrc" "H04 nothing linked after a failed query ($mode)"
+    unset MOCK_PACMAN_T_EXIT MOCK_PACMAN_T_SILENT127 MOCK_PACMAN_T_GARBAGE
+done
+
+# ------------------------------------ M01: final doctor FAIL -> exit 1 ---
+setup; t_as_arch
+t_pacman_installed $(all_pkgs essential development | grep -vx jq)
+run_boot --skip-packages --apply --yes
+assert_eq 1 "$rc" "M01 apply exits 1 when the final doctor reports FAIL"
+assert_contains "$out" "final doctor reported FAIL" "M01 incomplete environment explained"
+assert_symlink "$HOME/.zshrc" "M01 completed steps are kept (links created)"
+log=$(cat "$HOME/.local/state/dotfiles/"bootstrap-*.log)
+assert_contains "$log" "final doctor reported problems" "M01 log records the doctor failure"
+t_pacman_installed $(all_pkgs essential development)
+run_boot --skip-packages --apply --yes
+assert_eq 0 "$rc" "M01 re-run with a passing doctor exits 0"
+assert_contains "$out" "Doctor passed" "M01 success states the doctor passed"
+
+# ---------------------------- M02: --sync-upgrade with nothing missing ---
+setup; t_as_arch
+t_pacman_installed $(all_pkgs essential development)
+run_boot --sync-upgrade
+assert_eq 0 "$rc" "M02 dry-run with --sync-upgrade and nothing missing"
+assert_contains "$out" "sudo pacman -Syu" "M02 plan shows the full upgrade"
+assert_contains "$out" "upgrade only" "M02 plan explains that only the upgrade runs"
+assert_not_contains "$out" "nothing to install" "M02 upgrade is not skipped"
+: > "$MOCK_LOG"
+run_boot --sync-upgrade --apply --yes
+assert_eq 0 "$rc" "M02 apply --sync-upgrade succeeds"
+assert_contains "$(t_log)" "sudo pacman -Syu" "M02 sudo pacman -Syu executed although nothing was missing"
+assert_eq "pacman -Syu" "$(grep -E '^pacman -S' "$MOCK_LOG" | sed 's/ *$//')" "M02 exactly one pacman -Syu, no package list"
+run_boot --sync-upgrade --skip-packages
+assert_eq 2 "$rc" "M02 --sync-upgrade with --skip-packages is a usage error"
+t_rm "$T_TMP/bin/sudo"
+run_boot --sync-upgrade
+assert_eq 4 "$rc" "M02 --sync-upgrade without sudo is blocked"
+assert_contains "$out" "sudo not found" "M02 missing sudo explained"
 
 t_done
