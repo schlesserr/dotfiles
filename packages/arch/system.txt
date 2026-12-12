@@ -1,7 +1,6 @@
 # Arch — system profile. Packages only: the bootstrap NEVER enables, starts,
 # restarts or configures these services, the network, the firewall or zram.
 
-iwd
 wpa_supplicant
 tailscale
 ufw

@@ -144,7 +144,7 @@ t_sandbox() {
 # Commands mocked in every sandbox. Anything that could change the system,
 # reach the network or touch a hardware key is here.
 T_DEFAULT_MOCKS="uname sudo pacman yay makepkg brew systemctl loginctl curl wget ssh ssh-add ssh-agent ssh-keygen scp ykman fido2-token gpg ping nc rex git
-lsblk findmnt swapon blkid sgdisk sfdisk fdisk parted wipefs dd mkfs.fat mkfs.ext4 mkfs.btrfs mkswap mount umount pacstrap genfstab arch-chroot partprobe efibootmgr grub-install cryptsetup timedatectl reflector visudo podman fc-list"
+lsblk findmnt swapon blkid sgdisk sfdisk fdisk parted wipefs dd mkfs.fat mkfs.ext4 mkfs.btrfs mkswap mount umount pacstrap genfstab arch-chroot partprobe udevadm hwclock efibootmgr grub-install cryptsetup timedatectl reflector visudo podman fc-list"
 
 t_mock_default() {
     local c
