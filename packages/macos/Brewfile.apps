@@ -1,0 +1,9 @@
+# macOS — optional applications (casks). Never installed by default.
+# Only apps that are casks today. Apps installed from DMG/App Store are NOT
+# migrated; see docs/inventory.md. VoiceStudio and Rex have no verified cask.
+
+tap "nikitabobko/tap"                # official AeroSpace tap (not in homebrew/cask)
+cask "nikitabobko/tap/aerospace"
+cask "postico"
+cask "obsidian"
+cask "yubico-authenticator"

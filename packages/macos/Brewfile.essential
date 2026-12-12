@@ -1,0 +1,18 @@
+# macOS — essential profile.
+# Restricted subset: only lines of the form  tap|brew|cask "name"  plus comments.
+# Applied with: brew bundle install --no-upgrade --file=<this file>  (never cleanup).
+
+brew "git"
+brew "stow"
+brew "vim"            # Vim 9 (vim9script)
+brew "openssh"        # REQUIRED: FIDO/ED25519-SK and rex-yubikey use /opt/homebrew/bin/ssh*
+brew "fzf"
+brew "fd"
+brew "ripgrep"
+brew "bat"
+brew "eza"
+brew "zoxide"
+brew "oh-my-posh"
+brew "gnupg"
+brew "pinentry-mac"
+brew "ykman"

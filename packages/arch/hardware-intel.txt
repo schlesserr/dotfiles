@@ -1,0 +1,8 @@
+# Arch — Intel hardware profile. Explicit selection only (--profile intel).
+# Installing microcode does not regenerate the bootloader configuration.
+
+intel-ucode
+intel-media-driver
+libva-intel-driver
+vulkan-intel
+sof-firmware

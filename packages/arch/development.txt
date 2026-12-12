@@ -1,0 +1,24 @@
+# Arch — development profile.
+# Languages, language servers used by .vim/lsp.vim, containers.
+
+base-devel      # also required to build AUR packages manually
+cmake
+lld
+patchelf
+strace
+github-cli
+lazygit
+gitleaks
+python
+ipython         # vim-repl python program
+uv              # Python projects: uv sync / uv.lock; CLIs via uv tool
+pyright         # LSP (pyright-langserver); depends on nodejs
+ruff            # LSP + formatter
+go
+gopls           # LSP
+rust
+nodejs          # system runtime; nvm is in extras.txt
+npm             # was only a dependency; now explicit
+podman          # rootless; volumes and images are never touched by the bootstrap
+podman-compose
+poppler

@@ -1,0 +1,12 @@
+# macOS — optional tools. Never installed by default.
+
+tap "bjarneo/cliamp"
+brew "bjarneo/cliamp/cliamp"
+brew "libimobiledevice"
+brew "ffmpeg"         # installed today as a dependency; proposed for direct use
+brew "yt-dlp"         # installed today as a dependency; proposed for direct use
+brew "atuin"          # proposed: .zshrc initialises it when present (Arch parity)
+brew "tmux"           # proposed: .tmux.conf is versioned
+brew "jq"             # proposed
+brew "go"             # proposed: vim-go / gopls
+brew "gopls"          # proposed: LSP in .vim/lsp.vim

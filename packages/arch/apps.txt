@@ -1,0 +1,8 @@
+# Arch — optional applications. Never installed by default.
+
+bitwarden
+discord
+obsidian
+telegram-desktop
+torbrowser-launcher
+zeal

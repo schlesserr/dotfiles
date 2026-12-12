@@ -1,0 +1,57 @@
+# Arch — desktop profile (Xorg + i3), matching .config/i3, .config/i3status
+# and .config/ghostty. Services such as ly are never enabled by the bootstrap.
+
+# Xorg
+xorg-server
+xorg-xinit
+xorg-xrandr
+xorg-setxkbmap
+xorg-xinput
+xf86-input-libinput
+
+# Window manager and session
+i3-wm
+i3status
+ly              # display manager (ly@.service); enable manually
+rofi
+picom           # ~/.config/picom.conf is not versioned (manual)
+dunst
+xss-lock        # started by i3; was missing on the host
+psmisc          # killall, used by $refresh_i3status
+feh             # wallpaper
+scrot           # $mod+Shift+p
+imagemagick     # import, screenshot key
+xclip           # clip() in .zshrc
+xdg-utils
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+lxappearance
+libappindicator
+
+# Terminal and browser used by i3 bindings
+ghostty
+firefox
+
+# Audio (pactl comes from libpulse)
+pipewire
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+wireplumber
+gst-plugin-pipewire
+libpulse
+pavucontrol
+
+# Fonts and theme
+ttf-0xproto-nerd    # Ghostty font (0xProto Nerd Font Mono)
+noto-fonts
+ttf-dejavu
+ttf-liberation
+ttf-droid
+adobe-source-sans-fonts
+gsfonts
+papirus-icon-theme  # rofi -icon-theme Papirus
+
+# Documents
+zathura
+zathura-pdf-poppler

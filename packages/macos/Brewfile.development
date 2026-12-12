@@ -1,0 +1,14 @@
+# macOS — development profile.
+
+brew "gh"
+brew "lazygit"
+brew "node"           # Homebrew runtime on macOS (Arch uses nodejs + npm)
+brew "uv"
+brew "rust"
+brew "ruff"
+brew "pyright"
+brew "podman"
+brew "podman-compose"
+brew "poppler"
+brew "superfile"
+brew "hunk"
