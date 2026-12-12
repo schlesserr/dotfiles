@@ -36,7 +36,7 @@ Validação nativa: ver a seção "Matriz de validação" em `docs/bootstrap.md`
 │   │   ├── apps.txt             # aplicativos opcionais
 │   │   ├── extras.txt           # ferramentas opcionais/diagnóstico
 │   │   ├── hardware-intel.txt   # microcode/drivers Intel (seleção explícita)
-│   │   ├── install-base.txt     # base/kernel/bootloader: SOMENTE install-arch.sh
+│   │   ├── install-base.txt     # base/kernel/bootloader/iwd/sudo: SOMENTE install-arch.sh
 │   │   ├── thirdparty.txt       # repositórios pacman de terceiros (manual)
 │   │   └── aur.txt              # AUR (manual, opt-in)
 │   └── macos/
@@ -163,6 +163,9 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 | D8 | Instalador com caminho destrutivo bloqueado | sem VM x86_64 descartável disponível nesta etapa |
 | D9 | `base.sh` permanece no repositório nesta PR, ignorado pelo Stow; retirada em PR separada após rotação | contém 1 linha com padrão de senha (conteúdo não exibido); remover o arquivo não remove do histórico, a ação real é rotação |
 | D10 | Testes em Bash puro com mocks no `PATH` | ShellCheck/bats ausentes no host; não instalar ferramentas sem autorização |
+| D11 | `iwd` em `install-base.txt` (não em `system.txt`) | instalação nova precisa de Wi-Fi no primeiro boot; no host existente já está instalado |
+| D12 | Instalador: ESP de 1 GiB em `/boot`, raiz ext4 única, sem swap em disco | layout simples e verificável; zram fica no perfil `system`; `/home` separado pode ser adicionado após validação em VM |
+| D13 | Harness de testes recusa qualquer caminho fora de `$TMPDIR/dotfiles-test.XXXXXX` | regressão: um `TMPDIR` obsoleto gerou caminho de sandbox vazio durante o desenvolvimento; todas as escritas foram negadas por permissão e nada mudou, mas a classe de erro foi eliminada |
 
 ## 11. Critérios de aceitação
 

@@ -23,6 +23,8 @@ Inventário observado ≠ manifesto aprovado. Cada item abaixo indica o destino 
 | `ttf-0xproto` (AUR) | redundante com `ttf-0xproto-nerd` (oficial, usada pelo Ghostty) | `aur.txt` como opcional; não remover |
 | `python-pyqt5` | uso direto não identificado na configuração | `extras.txt` (preservado, sem justificar como requisito) |
 | `lazydocker` | Docker removido; funciona com socket Podman só se configurado | `extras.txt` |
+| `iwd` | necessário para Wi-Fi no primeiro boot de uma instalação nova | `install-base.txt` |
+| `sudo` | só dependência de `base-devel` no host | `install-base.txt` (explícito para instalação nova) |
 
 Inventário de pacotes nativos explícitos: 133 itens, idêntico ao handoff (nenhuma divergência).
 Origem: 13 `core`, 118 `extra`, 1 `[rex]`, 1 `[openai-chatgpt]`.

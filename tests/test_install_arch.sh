@@ -160,7 +160,7 @@ refuse "read-only disk" "read-only"
 setup_live; disk_fixture disk 8589934592 SN123 0
 refuse "disk smaller than 20 GiB" "smaller than 20 GiB"
 
-setup_live; sed -i 's|MOUNTPOINT="" FSTYPE="ext4"|MOUNTPOINT="/home" FSTYPE="ext4"|' "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="/home" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "mounted partition (lsblk)" "is mounted at /home"
 
 setup_live; printf 'airootfs\n/dev/sda2\n' > "$MOCK_FIX/findmnt/all"

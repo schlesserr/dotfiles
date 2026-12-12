@@ -1,0 +1,140 @@
+# Bootstrap, doctor e manifestos
+
+Para a arquitetura e as decisões, ver `docs/ARCHITECTURE.md`. Para recuperação, `docs/recovery.md`.
+
+## Máquina nova: obter o repositório
+
+| Sistema | Pré-requisito mínimo | Comando |
+|---|---|---|
+| Arch (recém-instalado) | `git` (`sudo pacman -S --needed git`) | `git clone git@github.com:schlesserr/dotfiles.git ~/.dotfiles` |
+| macOS | Command Line Tools (`xcode-select --install`) | idem; ou baixe um tarball do GitHub autenticado |
+
+O clone via SSH exige a YubiKey (PIN + toque). Sem ela, use `gh repo clone` com login HTTPS **apenas para leitura** nessa máquina; não altere o remote do checkout principal.
+O checkout estável fica em `~/.dotfiles` (os links apontam para esse caminho). **Não** aplique o Stow a partir de um worktree de desenvolvimento: o bootstrap recusa.
+
+## Sequência recomendada
+
+```sh
+cd ~/.dotfiles
+scripts/validate-manifests.sh                 # manifestos válidos
+scripts/doctor.sh --profile essential,development            # diagnóstico, somente leitura
+scripts/bootstrap.sh --profile essential,development         # plano (dry-run)
+scripts/bootstrap.sh --profile essential,development --apply # executa após confirmar
+```
+
+Estação Arch atual: `--profile essential,development,desktop,system` (acrescente `thirdparty,aur` ao doctor para conferir os itens manuais).
+
+## Perfis
+
+| Perfil | Arch | macOS | Instalação |
+|---|---|---|---|
+| essential | shell, Vim 9, Git, Stow, CLI do `.zshrc` | idem + OpenSSH Homebrew, gnupg, ykman | automática (padrão) |
+| development | linguagens, LSPs, Podman, `npm` | idem | automática (padrão) |
+| desktop | Xorg, i3 e tudo que a config gráfica executa | — | automática se selecionado |
+| system | rede, firewall, Bluetooth, impressão, zram (só pacotes) | — | automática se selecionado; **serviços nunca** |
+| apps / extras | aplicativos e ferramentas opcionais | casks / fórmulas opcionais | automática se selecionado |
+| intel | microcode e drivers Intel | — | automática se selecionado |
+| thirdparty | `rex`, `chatgpt-bin` (repos pacman externos) | — | **manual** |
+| aur | `yay`, `betterlockscreen`, fontes, `oh-my-posh`, `sqls`… | — | **manual** |
+
+`packages/arch/install-base.txt` (kernel, firmware, GRUB, `iwd`, `sudo`) só é usado por `install-arch.sh`.
+
+### Formato dos manifestos
+
+- Arch: um nome por linha; `#` inicia comentário. Nada além de nomes é aceito.
+- macOS: subconjunto do Brewfile — somente `tap "u/r"`, `brew "nome"`, `cask "nome"` e comentários. Fórmulas/casks de tap usam o nome completo `u/r/nome`, com o `tap` declarado antes.
+- `scripts/validate-manifests.sh [--check-available]` valida sintaxe, nomes, duplicatas (um pacote pertence a um único manifesto por plataforma) e cobertura de perfis; `--check-available` consulta o banco sync **local** do pacman, sem atualizar.
+
+### Política de atualização
+
+- Arch é rolling release: os manifestos expressam intenção, não versões. Faça `sudo pacman -Syu` regularmente. O bootstrap usa `pacman -S --needed` (sem refresh) e nunca `-Sy` seguido de instalação seletiva. `--sync-upgrade` usa `pacman -Syu --needed` (atualização completa).
+- Homebrew: `brew bundle install --no-upgrade --file=…`; atualizações são decisão sua (`brew upgrade`). Nunca `cleanup`, `autoremove` ou `update` implícito pelo script (o próprio `brew` pode fazer auto-update conforme sua configuração).
+- `gvim` (Arch) conflita com `vim`: se `vim` estiver instalado, o pacman pergunta se deve substituí-lo.
+
+## doctor.sh
+
+Somente leitura: sem instalar, escrever, atualizar bancos, sudo, rede, alterar serviços ou acionar a YubiKey. Não executa `brew` (consulta `Cellar/` e `Caskroom/`), usa `pacman -T` (banco local), `stow -n` (simulação), `systemctl is-*` e `loginctl show-user` (consultas). Chaves SSH: apenas existência e permissões; o conteúdo nunca é lido.
+
+| Código | Significado |
+|---|---|
+| 0 | nenhum FAIL (pode haver WARN) |
+| 1 | pelo menos um FAIL (requisito de perfil selecionado ausente) |
+| 2 | erro de uso |
+| 3 | plataforma não suportada |
+
+Estados: `OK`, `WARN` (recomendado/opcional ausente ou aviso conhecido), `FAIL`, `SKIP` (não aplicável ou impossível sem efeito colateral). Falha conhecida do `systemd-networkd-wait-online` é `WARN` (ver `docs/recovery.md`).
+
+## bootstrap.sh
+
+| Opção | Efeito |
+|---|---|
+| (nenhuma) | dry-run: imprime o plano; não escreve, não pede sudo, não consulta rede |
+| `--apply` | executa após digitar `apply` (exige terminal) |
+| `--yes` | dispensa a confirmação do script (pacman/brew continuam perguntando) |
+| `--skip-packages` / `--skip-stow` | pula a fase |
+| `--sync-upgrade` | Arch: `pacman -Syu --needed` |
+
+| Código | Significado |
+|---|---|
+| 0 | plano impresso / apply concluído |
+| 1 | uma fase falhou (rode de novo para retomar) |
+| 2 | erro de uso |
+| 3 | plataforma não suportada |
+| 4 | recusado: root, conflitos Stow, worktree vinculado, sem confirmação, pré-requisito bloqueante (também em dry-run) |
+
+Fases do apply: pacotes → Stow (revalidado imediatamente antes; conflito aborta sem criar nenhum link) → doctor. Log em `${XDG_STATE_HOME:-~/.local/state}/dotfiles/bootstrap-*.log`. Não há rollback automático de pacotes.
+
+Itens sempre manuais, listados no plano: AUR e repositórios de terceiros, Homebrew, Oh My Zsh e `zsh-syntax-highlighting`, vim-plug e `:PlugInstall` (inclui `:GoInstallBinaries`), tpm, shell de login (`chsh`), serviços (`systemctl enable`), `picom.conf`, wallpaper, config do `sqls`, configuração do AeroSpace, apps fora de cask.
+
+## Testes
+
+```sh
+tests/run.sh            # todos
+tests/run.sh -v tests/test_stow.sh
+```
+
+Bash puro; cada cenário roda numa sandbox `mktemp` com `HOME`/`XDG_*` próprios e `PATH` iniciado por mocks gerados (`pacman`, `brew`, `sudo`, `systemctl`, `ssh*`, `ykman`, `curl`, `lsblk`, `findmnt`, `sgdisk`, `mkfs.*`, `mount`, `pacstrap`, `arch-chroot`…). Os mocks registram chamadas; os testes verificam a ausência de chamadas proibidas e comparam snapshots (tipo, modo, tamanho, mtime, alvo de link, checksum) antes/depois. O Stow é o real, contra HOME temporário. O harness recusa caminhos fora do padrão da sandbox.
+
+## Matriz de validação
+
+Legenda: **N** = executado nativamente; **M** = mocks/fixtures; **P** = pendente.
+
+| Área | Arch (este host) | macOS | Evidência |
+|---|---|---|---|
+| Sintaxe `bash -n` | N | P | `tests/test_static.sh` |
+| ShellCheck | P (não instalado) | P | ver pendências |
+| Compatibilidade Bash 3.2 | M (análise estática) | P | `tests/test_static.sh`; executar no `/bin/bash` do Mac |
+| Manifestos | N (`--check-available` no banco local) | M (API pública Homebrew) | `tests/test_manifests.sh` |
+| Doctor | N (strace: 0 escritas) + M | M | `tests/test_doctor.sh` |
+| Bootstrap dry-run | N (strace: 0 escritas) + M | M | `tests/test_bootstrap.sh` |
+| Bootstrap apply | M (sandbox) | M (sandbox) | idem; apply real pendente |
+| Stow | M (Stow real em HOME temporário) | M (simulando Darwin) | `tests/test_stow.sh` |
+| Instalador | N (recusa do disco real, só leitura) + M | n/a | `tests/test_install_arch.sh`; VM pendente |
+| Segredos | N (`gitleaks`, padrões) | — | `tests/test_static.sh` |
+
+### Validação nativa pendente no macOS
+
+Execute no Mac, a partir de um checkout da branch **fora** de `~/.dotfiles` (por exemplo um worktree), nada aqui altera o sistema:
+
+```sh
+/bin/bash --version                      # confirmar 3.2.x
+/bin/bash tests/run.sh                   # suíte completa no Bash 3.2 e utilitários BSD
+/bin/bash scripts/validate-manifests.sh
+/bin/bash scripts/doctor.sh --profile essential,development,extras,apps
+/bin/bash scripts/bootstrap.sh --profile essential,development   # dry-run; espere BLOCKED por worktree
+brew info --cask --json=v2 aerospace | grep '"tap"'               # confirmar nikitabobko/tap
+brew info --cask voicestudio 2>&1 | head -3                       # origem do VoiceStudio
+brew tap                                                           # taps realmente em uso
+```
+
+Depois do merge, no checkout estável: `scripts/doctor.sh` e `scripts/bootstrap.sh` (dry-run) antes de qualquer `--apply`.
+
+### Validação nativa pendente no Arch (após o merge)
+
+```sh
+cd ~/.dotfiles
+scripts/doctor.sh --profile essential,development,desktop,system,thirdparty,aur
+scripts/bootstrap.sh --profile essential,development,desktop,system     # dry-run
+```
+
+Resultado esperado hoje: FAIL apenas para `xss-lock` (ausente no host) e nenhum conflito Stow.
