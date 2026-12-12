@@ -6,6 +6,10 @@
 # Exit code: 0 when every test file passes.
 
 set -u
+if [ "${EUID:-0}" = 0 ] || [ "${UID:-0}" = 0 ]; then
+    printf 'Refusing to run the test suite as root.\n' >&2
+    exit 1
+fi
 here=$(cd -P "$(dirname "$0")" && pwd -P)
 
 if [ "${1:-}" = "-v" ]; then

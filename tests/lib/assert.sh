@@ -7,6 +7,21 @@
 
 set -u
 
+# Never as root: the suite must not be able to touch what root can. EUID and
+# UID are Bash variables (no PATH lookup, so mocks cannot fake them); an
+# unknown value counts as root.
+t_ids_unprivileged() {
+    # t_ids_unprivileged EUID UID -> 0 only for two non-zero numeric ids
+    case "$1:$2" in
+        *[!0-9:]*|:*|*:) return 1 ;;
+    esac
+    [ "$1" -ne 0 ] && [ "$2" -ne 0 ]
+}
+if ! t_ids_unprivileged "${EUID:-}" "${UID:-}"; then
+    printf 'FATAL (test harness): refusing to run the test suite as root\n' >&2
+    exit 1
+fi
+
 T_PASS=0
 T_FAIL=0
 T_NAME="$(basename "$0" .sh)"
@@ -22,12 +37,59 @@ T_ORIG_TMPDIR=$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || {
 }
 
 t_is_sandbox_path() {
-    # Only paths created by t_sandbox qualify (absolute, under the original
-    # temp base, with the dotfiles-test.XXXXXX name).
+    # Only paths created by t_sandbox qualify: directly under the original
+    # temp base, named dotfiles-test.XXXXXX (6 alphanumerics: no "/" or "."
+    # can sneak in), a real directory owned by us, already canonical.
     case "$1" in
-        "$T_ORIG_TMPDIR"/dotfiles-test.??????) [ -d "$1" ] && [ ! -L "$1" ] ;;
+        "$T_ORIG_TMPDIR"/dotfiles-test.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;;
         *) return 1 ;;
     esac
+    [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1
+    [ "$(cd -P "$1" 2>/dev/null && pwd -P)" = "$1" ]
+}
+
+t_valid_name() {
+    # A single path component usable as a command or package name.
+    case "$1" in
+        ''|.|..|*/*|*[!A-Za-z0-9._+-]*) return 1 ;;
+    esac
+    return 0
+}
+
+t_within_sandbox() {
+    # t_within_sandbox PATH [allow-link] -> 0 when PATH may be written or
+    # removed: absolute, no "." or ".." components, strictly inside the
+    # active sandbox, no symlink on the way, and its deepest existing
+    # ancestor resolves (pwd -P) inside the sandbox. PATH itself must not be
+    # a symlink unless allow-link (removing the link, never its target).
+    local p="$1" dir canon
+    t_require_sandbox
+    case "$p" in /*) ;; *) return 1 ;; esac
+    case "$p/" in */./*|*/../*) return 1 ;; esac
+    case "$p" in "$T_TMP"/?*) ;; *) return 1 ;; esac
+    if [ -L "$p" ] && [ "${2:-}" != allow-link ]; then
+        return 1
+    fi
+    dir=$(dirname "$p")
+    while [ ! -d "$dir" ]; do
+        [ ! -L "$dir" ] || return 1
+        dir=$(dirname "$dir")
+    done
+    canon=$(cd -P "$dir" 2>/dev/null && pwd -P) || return 1
+    case "$canon/" in
+        "$T_TMP"/*) return 0 ;;
+    esac
+    return 1
+}
+
+t_rm() {
+    # t_rm PATH... -> remove inside the sandbox only (links are removed, not
+    # followed). Aborts the test file on any other path.
+    local p
+    for p in "$@"; do
+        t_within_sandbox "$p" allow-link || t_abort "refusing to remove outside the sandbox: '$p'"
+        rm -rf -- "$p"
+    done
 }
 
 t_cleanup() {
@@ -157,7 +219,9 @@ t_mock() {
     # Create (or replace) a mock for command $1 that dispatches to mocks.sh.
     t_require_sandbox
     local name="$1"
-    printf '#!/bin/bash\nexec bash "%s" "%s" "$@"\n' "$T_REPO/tests/mocks/mocks.sh" "$name" > "$T_TMP/bin/$name"
+    t_valid_name "$name" || t_abort "invalid mock name: '$name'"
+    t_within_sandbox "$T_TMP/bin/$name" || t_abort "mock path not writable safely: $name"
+    printf '#!/bin/bash\nexec bash %q %q "$@"\n' "$T_REPO/tests/mocks/mocks.sh" "$name" > "$T_TMP/bin/$name"
     chmod 755 "$T_TMP/bin/$name"
 }
 
@@ -171,6 +235,7 @@ t_restrict_path() {
     t_require_sandbox
     mkdir -p "$T_TMP/sysbin"
     for tool in $T_BASE_TOOLS "$@"; do
+        t_valid_name "$tool" || t_abort "invalid tool name: '$tool'"
         real=$(PATH="$T_ORIG_PATH" command -v "$tool" 2>/dev/null) || continue
         ln -sf "$real" "$T_TMP/sysbin/$tool"
     done
@@ -180,7 +245,9 @@ t_restrict_path() {
 t_fake_cmd() {
     # t_fake_cmd NAME OUTPUT -> command printing OUTPUT (for version checks)
     t_require_sandbox
-    printf '#!/bin/bash\nprintf "%%s\\n" "%s"\n' "$2" > "$T_TMP/bin/$1"
+    t_valid_name "$1" || t_abort "invalid command name: '$1'"
+    t_within_sandbox "$T_TMP/bin/$1" || t_abort "fake command path not writable safely: $1"
+    printf '#!/bin/bash\nprintf "%%s\\n" %q\n' "$2" > "$T_TMP/bin/$1"
     chmod 755 "$T_TMP/bin/$1"
 }
 
@@ -192,8 +259,7 @@ t_repo_copy() {
     # Copy the working tree (without .git) to $1, so tests can mutate it and
     # so bootstrap sees a normal (non-worktree) checkout.
     local dest="$1"
-    t_require_sandbox
-    case "$dest/" in "$T_TMP"/*) ;; *) t_abort "copy outside sandbox: $dest" ;; esac
+    t_within_sandbox "$dest" || t_abort "copy outside sandbox: $dest"
     mkdir -p "$dest"
     (cd "$T_REPO" && tar cf - --exclude=./.git .) | (cd "$dest" && tar xf -)
 }
@@ -202,8 +268,7 @@ t_snapshot() {
     # Deterministic snapshot of a tree: type, mode, size, mtime, link target,
     # content checksum. Used to prove that nothing was written.
     local dir="$1"
-    t_require_sandbox
-    case "$dir/" in "$T_TMP"/*) ;; *) t_abort "snapshot outside sandbox: $dir" ;; esac
+    t_within_sandbox "$dir" || t_abort "snapshot outside sandbox: $dir"
     (
         cd "$dir" || exit 1
         find . -print | LC_ALL=C sort | while IFS= read -r p; do
@@ -220,6 +285,7 @@ t_snapshot() {
 
 t_os_release() {
     # t_os_release ID -> fixture file, exported as DOTFILES_OS_RELEASE
+    t_within_sandbox "$MOCK_FIX/os-release" || t_abort "fixture outside sandbox"
     printf 'NAME="Test"\nID=%s\n' "$1" > "$MOCK_FIX/os-release"
     export DOTFILES_OS_RELEASE="$MOCK_FIX/os-release"
 }
@@ -238,6 +304,7 @@ t_as_macos() {
 
 t_pacman_installed() {
     # Write the list of "installed" packages for the pacman mock.
+    t_within_sandbox "$MOCK_FIX/pacman-installed" || t_abort "fixture outside sandbox"
     printf '%s\n' "$@" > "$MOCK_FIX/pacman-installed"
 }
 
@@ -245,6 +312,8 @@ t_brew_installed() {
     # t_brew_installed formula... -> Cellar dirs; casks with cask: prefix
     local item
     for item in "$@"; do
+        t_valid_name "${item#cask:}" || t_abort "invalid brew name: '$item'"
+        t_within_sandbox "$HOMEBREW_PREFIX/Cellar" || t_abort "HOMEBREW_PREFIX outside sandbox"
         case "$item" in
             cask:*) mkdir -p "$HOMEBREW_PREFIX/Caskroom/${item#cask:}" ;;
             *) mkdir -p "$HOMEBREW_PREFIX/Cellar/$item/1.0" ;;
@@ -259,4 +328,56 @@ t_forbidden_calls() {
         pattern="${pattern:+$pattern|}$c"
     done
     grep -E "^($pattern)( |$)" "$MOCK_LOG" || true
+}
+
+# ---------------------------------------------------- complete fixtures ---
+# Need scripts/lib/common.sh loaded by the test file.
+
+t_arch_complete() {
+    # t_arch_complete REPO PROFILE... -> every package of the profiles is
+    # "installed" for the pacman mock.
+    local repo="$1" p
+    shift
+    t_pacman_installed $(for p in "$@"; do dot_manifest_read "$(dot_profile_manifest "$repo" arch "$p")"; done)
+}
+
+t_macos_complete() {
+    # t_macos_complete REPO PROFILE... -> Homebrew prefix with a recording
+    # brew, Homebrew OpenSSH, and every entry of the profiles' Brewfiles.
+    # The brew mock "installs" the brew entries of a --file it is given.
+    local repo="$1" p b kind
+    shift
+    t_within_sandbox "$HOMEBREW_PREFIX/bin" || t_abort "HOMEBREW_PREFIX outside sandbox"
+    mkdir -p "$HOMEBREW_PREFIX/bin"
+    cat > "$HOMEBREW_PREFIX/bin/brew" <<'BREW'
+#!/bin/bash
+printf '%s\n' "brew $*" >> "$MOCK_LOG"
+rc="${MOCK_BREW_EXIT:-0}"
+if [ "$rc" -eq 0 ]; then
+    for a in "$@"; do
+        case "$a" in --file=*) f="${a#--file=}" ;; esac
+    done
+    if [ -n "${f:-}" ]; then
+        sed -nE 's/^brew "([^"]+)".*/\1/p' "$f" | while IFS= read -r n; do
+            mkdir -p "$HOMEBREW_PREFIX/Cellar/${n##*/}/1.0"
+        done
+    fi
+fi
+exit "$rc"
+BREW
+    for b in ssh ssh-agent ssh-add; do
+        printf '#!/bin/bash\nexit 0\n' > "$HOMEBREW_PREFIX/bin/$b"
+    done
+    chmod 755 "$HOMEBREW_PREFIX/bin/"*
+    export PATH="$HOMEBREW_PREFIX/bin:$PATH"
+    for p in "$@"; do
+        while read -r kind b; do
+            case "$kind" in
+                brew) t_brew_installed "${b##*/}" ;;
+                cask) t_brew_installed "cask:${b##*/}" ;;
+            esac
+        done <<ENTRIES
+$(dot_brewfile_read "$(dot_profile_manifest "$repo" macos "$p")")
+ENTRIES
+    done
 }

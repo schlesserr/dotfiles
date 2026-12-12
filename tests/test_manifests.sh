@@ -63,7 +63,7 @@ mutate() {
     (cd "$copy" && eval "$snippet")
     out=$(bash "$copy/scripts/validate-manifests.sh" 2>&1); rc=$?
     assert_eq 1 "$rc" "validator fails: $desc"
-    rm -rf "$copy"
+    t_rm "$copy"
 }
 mutate "duplicate inside a file" 'printf "zsh\n" >> packages/arch/essential.txt'
 mutate "same package in two Arch manifests" 'printf "zsh\n" >> packages/arch/apps.txt'
