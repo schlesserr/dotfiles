@@ -84,6 +84,14 @@ dot_parse_profiles arch "essential,development,essential"; rc=$?
 assert_eq 0 "$rc" "profiles: duplicates allowed"
 assert_eq "essential development" "$DOT_PROFILES" "profiles: de-duplicated, order kept"
 
+mkdir -p "$T_TMP/globdir" && touch "$T_TMP/globdir/essential"
+(cd "$T_TMP/globdir" && dot_parse_profiles arch '*' 2>/dev/null); rc=$?
+assert_eq 1 "$rc" "profiles: '*' is not glob-expanded (file named essential ignored)"
+
+printf 'NAME="NoId"\n' > "$T_TMP/os-release-noid"
+out=$(DOTFILES_OS_RELEASE="$T_TMP/os-release-noid" MOCK_UNAME_S=Linux bash -c 'set -euo pipefail; . "$1"; dot_detect_platform; printf "%s" "$DOT_OS"' _ "$T_REPO/scripts/lib/common.sh" 2>&1); rc=$?
+assert_eq "0:unsupported" "$rc:$out" "os-release without ID= is unsupported, not a silent exit"
+
 dot_parse_profiles macos "desktop" 2>/dev/null; rc=$?
 assert_eq 1 "$rc" "profiles: desktop does not exist on macOS"
 for bad in "" "essential," ",essential" "a,,b" "essential;id" "ESSENTIAL" "nope"; do

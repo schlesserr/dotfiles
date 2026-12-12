@@ -112,7 +112,7 @@ dot_detect_platform() {
             id=""
             if [ -r "$os_release" ]; then
                 id=$(grep -E '^ID=' "$os_release" 2>/dev/null | head -n 1 |
-                    sed -e 's/^ID=//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//")
+                    sed -e 's/^ID=//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//") || id=""
             fi
             if [ "$id" = "arch" ]; then
                 DOT_OS="arch"
@@ -175,8 +175,10 @@ dot_parse_profiles() {
     }
     local old_ifs="$IFS"
     IFS=','
+    set -f   # no pathname expansion of user input such as '*'
     # shellcheck disable=SC2086
     set -- $list
+    set +f
     IFS="$old_ifs"
     for item in "$@"; do
         case "$item" in
