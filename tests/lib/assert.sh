@@ -14,14 +14,43 @@ T_REPO=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 T_ORIG_PATH="$PATH"
 T_ORIG_HOME="$HOME"
 T_TMP=""
+# Base for every sandbox, fixed once: TMPDIR is redirected inside each
+# sandbox and must never be reused after that sandbox is deleted.
+T_ORIG_TMPDIR=$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || {
+    printf 'FATAL: temporary directory unavailable\n' >&2
+    exit 1
+}
+
+t_is_sandbox_path() {
+    # Only paths created by t_sandbox qualify (absolute, under the original
+    # temp base, with the dotfiles-test.XXXXXX name).
+    case "$1" in
+        "$T_ORIG_TMPDIR"/dotfiles-test.??????) [ -d "$1" ] && [ ! -L "$1" ] ;;
+        *) return 1 ;;
+    esac
+}
 
 t_cleanup() {
-    if [ -n "$T_TMP" ] && [ -d "$T_TMP" ]; then
+    if [ -n "$T_TMP" ] && t_is_sandbox_path "$T_TMP"; then
         chmod -R u+w "$T_TMP" 2>/dev/null || true
         rm -rf "$T_TMP"
     fi
+    T_TMP=""
 }
 trap t_cleanup EXIT
+
+t_abort() {
+    printf 'FATAL (test harness): %s\n' "$*" >&2
+    exit 1
+}
+
+t_require_sandbox() {
+    [ -n "$T_TMP" ] && t_is_sandbox_path "$T_TMP" || t_abort "no active sandbox"
+    case "$HOME/" in
+        "$T_TMP"/*) ;;
+        *) t_abort "HOME is outside the sandbox" ;;
+    esac
+}
 
 t_pass() {
     T_PASS=$((T_PASS + 1))
@@ -86,9 +115,15 @@ assert_real_dir() {
 t_sandbox() {
     # Fresh isolated environment for one scenario.
     t_cleanup
-    T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-test.XXXXXX")
-    T_TMP=$(cd -P "$T_TMP" && pwd -P)
-    mkdir -p "$T_TMP/home" "$T_TMP/bin" "$T_TMP/fixtures"
+    export PATH="$T_ORIG_PATH"
+    local created
+    created=$(mktemp -d "$T_ORIG_TMPDIR/dotfiles-test.XXXXXX") || t_abort "mktemp failed"
+    t_is_sandbox_path "$created" || t_abort "unexpected sandbox path: '$created'"
+    T_TMP="$created"
+    case "$T_ORIG_HOME/" in
+        "$T_TMP"/*) t_abort "sandbox would contain the real HOME" ;;
+    esac
+    mkdir -p "$T_TMP/home" "$T_TMP/bin" "$T_TMP/fixtures" || t_abort "cannot populate sandbox"
     export HOME="$T_TMP/home"
     export XDG_CONFIG_HOME="$HOME/.config"
     export XDG_STATE_HOME="$HOME/.local/state"
@@ -120,24 +155,33 @@ t_mock_default() {
 
 t_mock() {
     # Create (or replace) a mock for command $1 that dispatches to mocks.sh.
+    t_require_sandbox
     local name="$1"
     printf '#!/bin/bash\nexec bash "%s" "%s" "$@"\n' "$T_REPO/tests/mocks/mocks.sh" "$name" > "$T_TMP/bin/$name"
     chmod 755 "$T_TMP/bin/$name"
 }
 
-t_unmock() {
-    # Make a command unavailable (neither mock nor real binary is reachable
-    # through the mock dir; real PATH entries still are, so use t_hide).
-    rm -f "$T_TMP/bin/$1"
+T_BASE_TOOLS="bash sh env sed grep awk sort uniq tr wc head tail cat cut dirname basename mkdir mktemp rm rmdir ls stat readlink find cksum perl id date tee tar chmod touch cp mv ln sleep true false comm xargs tput"
+
+t_restrict_path() {
+    # PATH = mocks + a directory holding only the base tools plus the extra
+    # real tools given as arguments (e.g. stow git vim zsh). Lets tests
+    # model "command not installed" on a host where it is installed.
+    local tool real
+    t_require_sandbox
+    mkdir -p "$T_TMP/sysbin"
+    for tool in $T_BASE_TOOLS "$@"; do
+        real=$(PATH="$T_ORIG_PATH" command -v "$tool" 2>/dev/null) || continue
+        ln -sf "$real" "$T_TMP/sysbin/$tool"
+    done
+    export PATH="$T_TMP/bin:$T_TMP/sysbin"
 }
 
-t_hide() {
-    # Shadow a command with one that behaves as "not found" for command -v:
-    # we cannot remove it from the real PATH, so PATH is rebuilt with a
-    # filtered copy of the needed tools instead.
-    local name="$1"
-    printf '#!/bin/bash\nexit 127\n' > "$T_TMP/bin/$name"
-    chmod 755 "$T_TMP/bin/$name"
+t_fake_cmd() {
+    # t_fake_cmd NAME OUTPUT -> command printing OUTPUT (for version checks)
+    t_require_sandbox
+    printf '#!/bin/bash\nprintf "%%s\\n" "%s"\n' "$2" > "$T_TMP/bin/$1"
+    chmod 755 "$T_TMP/bin/$1"
 }
 
 t_log() {
@@ -148,6 +192,8 @@ t_repo_copy() {
     # Copy the working tree (without .git) to $1, so tests can mutate it and
     # so bootstrap sees a normal (non-worktree) checkout.
     local dest="$1"
+    t_require_sandbox
+    case "$dest/" in "$T_TMP"/*) ;; *) t_abort "copy outside sandbox: $dest" ;; esac
     mkdir -p "$dest"
     (cd "$T_REPO" && tar cf - --exclude=./.git .) | (cd "$dest" && tar xf -)
 }
@@ -156,6 +202,8 @@ t_snapshot() {
     # Deterministic snapshot of a tree: type, mode, size, mtime, link target,
     # content checksum. Used to prove that nothing was written.
     local dir="$1"
+    t_require_sandbox
+    case "$dir/" in "$T_TMP"/*) ;; *) t_abort "snapshot outside sandbox: $dir" ;; esac
     (
         cd "$dir" || exit 1
         find . -print | LC_ALL=C sort | while IFS= read -r p; do
