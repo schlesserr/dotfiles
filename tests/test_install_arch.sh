@@ -14,19 +14,22 @@ setup_live() {
     t_restrict_path
     SR="$T_TMP/sysroot"
     mkdir -p "$SR/run/archiso" "$SR/sys/firmware/efi" "$SR/proc" "$SR/dev/disk/by-id" \
-             "$SR/usr/share/zoneinfo/America" "$MOCK_FIX/lsblk" "$MOCK_FIX/findmnt"
+             "$SR/usr/share/zoneinfo/America" "$SR/mnt" "$MOCK_FIX/lsblk" "$MOCK_FIX/findmnt"
     printf '64\n' > "$SR/sys/firmware/efi/fw_platform_size"
     touch "$SR/usr/share/zoneinfo/America/Sao_Paulo"
     printf 'Filename\tType\tSize\tUsed\tPriority\n' > "$SR/proc/swaps"
     touch "$SR/dev/sda"
     ln -s ../../sda "$SR/dev/disk/by-id/$ID"
-    printf 'airootfs\n' > "$MOCK_FIX/findmnt/_"
-    printf 'airootfs\n/dev/sdb1\n' > "$MOCK_FIX/findmnt/all"
-    printf '/dev/sdb1\n' > "$MOCK_FIX/findmnt/_run_archiso_bootmnt"
+    mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt'
     disk_fixture disk 256060514304 SN123 0
     printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda1" TYPE="part" MOUNTPOINT="" FSTYPE="vfat"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
     export INSTALL_ARCH_TEST_SYSROOT="$SR"
     INST="$T_REPO/scripts/install-arch.sh"
+}
+
+mounts() {
+    # mounts "SOURCE TARGET"... -> whole mount table seen by findmnt
+    printf '%s\n' "$@" > "$MOCK_FIX/findmnt/all"
 }
 
 disk_fixture() {
@@ -113,14 +116,13 @@ assert_contains "$out" "Plan only: nothing was changed." "plan states no change"
 assert_not_contains "$out" "Notes:" "no environment notes in a valid live fixture"
 no_destructive "valid plan"
 
-run_inst plan $ARGS --hardware intel --ethernet-optional
+run_inst plan $ARGS --hardware intel
 assert_contains "$out" "intel-ucode" "--hardware intel adds microcode"
-assert_contains "$out" "RequiredForOnline=no" "--ethernet-optional writes the optional policy"
 no_destructive "plan with options"
 
 # Plan outside the live ISO: informational notes, still no change.
-rm -rf "$SR/run/archiso"
-rm -f "$SR/sys/firmware/efi/fw_platform_size"
+t_rm "$SR/run/archiso"
+t_rm "$SR/sys/firmware/efi/fw_platform_size"
 run_inst plan $ARGS
 assert_eq 0 "$rc" "plan outside live ISO still prints"
 assert_contains "$out" "apply would refuse: not running from the Arch Linux live ISO" "not-live noted"
@@ -139,7 +141,7 @@ refuse() {
     no_destructive "$1"
 }
 
-setup_live; rm "$SR/dev/disk/by-id/$ID"
+setup_live; t_rm "$SR/dev/disk/by-id/$ID"
 refuse "unknown disk id" "disk identifier not found"
 
 setup_live; disk_fixture disk 256060514304 OTHER 0
@@ -163,13 +165,13 @@ refuse "disk smaller than 20 GiB" "smaller than 20 GiB"
 setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="/home" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "mounted partition (lsblk)" "is mounted at /home"
 
-setup_live; printf 'airootfs\n/dev/sda2\n' > "$MOCK_FIX/findmnt/all"
+setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sda2 /home'
 refuse "mounted partition (findmnt)" "/dev/sda2 is mounted"
 
 setup_live; printf '/dev/sda2 partition 8G 0 -2\n' >> "$SR/proc/swaps"
 refuse "active swap" "active swap"
 
-setup_live; printf '/dev/sda1\n' > "$MOCK_FIX/findmnt/_run_archiso_bootmnt"
+setup_live; mounts 'airootfs /' '/dev/sda1 /run/archiso/bootmnt'
 refuse "live boot medium" "live boot medium"
 
 setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="LVM2_member"\nNAME="/dev/mapper/vg-root" TYPE="lvm" MOUNTPOINT="" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
@@ -181,13 +183,13 @@ refuse "LUKS" "crypto_LUKS"
 setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/md0" TYPE="raid1" MOUNTPOINT="" FSTYPE=""\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "RAID" "raid1"
 
-setup_live; rm "$SR/dev/disk/by-id/$ID"; touch "$SR/dev/dm-0"; ln -s ../../dm-0 "$SR/dev/disk/by-id/$ID"
+setup_live; t_rm "$SR/dev/disk/by-id/$ID"; touch "$SR/dev/dm-0"; ln -s ../../dm-0 "$SR/dev/disk/by-id/$ID"
 refuse "device-mapper target" "unexpected device"
 
-setup_live; rm -f "$MOCK_FIX/lsblk/sda.disk"
+setup_live; t_rm "$MOCK_FIX/lsblk/sda.disk"
 refuse "unreadable device" "lsblk cannot read"
 
-setup_live; rm -f "$SR/usr/share/zoneinfo/America/Sao_Paulo"
+setup_live; t_rm "$SR/usr/share/zoneinfo/America/Sao_Paulo"
 refuse "unknown timezone" "unknown timezone"
 
 # ----------------------------------------------------------------- apply ---
@@ -209,5 +211,124 @@ assert_contains "$(grep -n 'readonly DESTRUCTIVE_PATH_VALIDATED=' "$INST")" "DES
 gates=$(grep -v '^ *#' "$INST" | grep -c 'DESTRUCTIVE_PATH_VALIDATED')
 assert_eq 2 "$gates" "gate used only by its readonly definition and the apply check"
 assert_eq "" "$(grep -nE -- '--noconfirm|curl |wget |/dev/sd[a-z]\b|/dev/nvme[0-9]' "$INST" | grep -v '^ *#' | grep -v 'never /dev/sdX' | grep -v 'raw /dev' || true)" "no --noconfirm, downloads or hard-coded raw devices"
+
+# ------------------------------------------- H01: failed safety queries ---
+# Missing or unusable information is never read as "no risk".
+setup_live; t_rm "$MOCK_FIX/lsblk/sda.tree"
+refuse "H01 lsblk tree query fails" "cannot list partitions and holders"
+
+setup_live; : > "$MOCK_FIX/lsblk/sda.tree"
+refuse "H01 lsblk tree empty" "no device tree"
+
+setup_live; printf 'NAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
+refuse "H01 lsblk tree without the disk line" "does not start with the disk itself"
+
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\ngarbage\n' > "$MOCK_FIX/lsblk/sda.tree"
+refuse "H01 lsblk tree unparseable" "unparseable lsblk output"
+
+setup_live; printf 'NAME="sdb" TYPE="disk" SIZE="256060514304" SERIAL="SN123" RO="0" RM="0" MODEL="x"\n' > "$MOCK_FIX/lsblk/sda.disk"
+refuse "H01 lsblk disk answer names another device" "unexpected data"
+
+setup_live; t_rm "$MOCK_FIX/findmnt/all"
+refuse "H01 findmnt fails" "findmnt failed"
+
+setup_live; : > "$MOCK_FIX/findmnt/all"
+refuse "H01 findmnt empty" "empty mount table"
+
+setup_live; mounts '/dev/sdb1 /run/archiso/bootmnt'
+refuse "H01 mount table without root" "no root (/) entry"
+
+setup_live; mounts 'airootfs /' 'garbage'
+refuse "H01 findmnt unparseable" "unparseable findmnt output"
+
+setup_live; t_rm "$SR/proc/swaps"
+refuse "H01 /proc/swaps unreadable" "cannot read /proc/swaps"
+
+setup_live; printf 'something else\n/dev/sda2 partition 8G 0 -2\n' > "$SR/proc/swaps"
+refuse "H01 /proc/swaps malformed" "cannot read /proc/swaps"
+
+setup_live; : > "$SR/proc/swaps"
+refuse "H01 /proc/swaps empty" "cannot read /proc/swaps"
+
+setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sda2[/@home] /home'
+refuse "H01 btrfs subvolume mount of a target partition" "/dev/sda2 is mounted"
+
+setup_live; mounts 'airootfs /'
+run_inst plan $ARGS
+assert_eq 0 "$rc" "H01 live without boot medium mount: plan still prints"
+assert_contains "$out" "apply would refuse: live boot medium not found" "H01 unknown boot medium noted in plan"
+t_fake_cmd id 0
+run_inst apply $ARGS
+assert_eq 4 "$rc" "H01 live without boot medium mount: apply refused"
+assert_contains "$out" "live boot medium not found" "H01 apply refusal names the unknown boot medium"
+no_destructive "H01 unknown boot medium"
+
+setup_live; t_mock id
+run_inst apply $ARGS
+assert_eq 4 "$rc" "H01 apply refused when the user id cannot be read"
+assert_contains "$out" "must run as root" "H01 unknown uid is not root"
+no_destructive "H01 unknown uid"
+
+# --------------------------------------------- H02: busy /mnt target ---
+setup_live; touch "$SR/mnt/leftover"
+refuse "H02 /mnt not empty" "/mnt is not empty"
+
+setup_live; t_rm "$SR/mnt"
+refuse "H02 /mnt missing" "/mnt does not exist"
+
+setup_live; t_rm "$SR/mnt"; mkdir -p "$T_TMP/elsewhere"; ln -s "$T_TMP/elsewhere" "$SR/mnt"
+refuse "H02 /mnt is a symlink" "/mnt is a symlink"
+
+setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /mnt'
+refuse "H02 something mounted on /mnt" "mounted at /mnt or below: /mnt"
+
+setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /mnt/boot'
+refuse "H02 submount below /mnt" "mounted at /mnt or below: /mnt/boot"
+
+setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /mnt2' '/dev/sdc2 /media/mnt'
+run_inst plan $ARGS
+assert_eq 0 "$rc" "H02 /mnt2 and /media/mnt are not /mnt"
+no_destructive "H02 similar paths"
+
+reval=$(sed -n '/^# Re-validate immediately before the first destructive command./,/^fi$/p' "$INST")
+assert_contains "$reval" "read_mounts" "H01/H02 re-validation re-reads the mount table"
+assert_contains "$reval" "validate_disk" "H01/H02 re-validation re-checks the disk"
+assert_contains "$reval" "validate_target" "H02 re-validation re-checks /mnt"
+
+# ------------------------------- M03: every manifest checked on its own ---
+setup_live
+t_repo_copy "$T_TMP/repo"
+INST="$T_TMP/repo/scripts/install-arch.sh"
+printf 'Bad_Name\n' >> "$T_TMP/repo/packages/arch/install-base.txt"
+run_inst plan $ARGS
+assert_eq 1 "$rc" "M03 invalid install-base.txt fails although essential.txt is valid"
+assert_contains "$out" "invalid manifest $T_TMP/repo/packages/arch/install-base.txt" "M03 failing manifest named"
+assert_not_contains "$out" "pacstrap" "M03 no plan printed with an invalid manifest"
+cp "$T_REPO/packages/arch/install-base.txt" "$T_TMP/repo/packages/arch/install-base.txt"
+printf '# only a comment\n' > "$T_TMP/repo/packages/arch/essential.txt"
+run_inst plan $ARGS
+assert_eq 1 "$rc" "M03 empty essential.txt fails"
+assert_contains "$out" "empty manifest" "M03 empty manifest named"
+cp "$T_REPO/packages/arch/essential.txt" "$T_TMP/repo/packages/arch/essential.txt"
+printf 'Bad_Name\n' >> "$T_TMP/repo/packages/arch/hardware-intel.txt"
+run_inst plan $ARGS
+assert_eq 0 "$rc" "M03 hardware-intel.txt not read without --hardware intel"
+run_inst plan $ARGS --hardware intel
+assert_eq 1 "$rc" "M03 invalid hardware-intel.txt fails with --hardware intel"
+no_destructive "M03 manifests"
+
+# ----------------------------------------- M04: network-online policy ---
+setup_live
+run_inst plan $ARGS
+eth=$(printf '%s\n' "$out" | sed -n '/write \/mnt\/etc\/systemd\/network\/20-ethernet.network/,/write /p')
+wifi=$(printf '%s\n' "$out" | sed -n '/write \/mnt\/etc\/systemd\/network\/25-wireless.network/,/write /p')
+assert_contains "$eth" "RequiredForOnline=routable" "M04 Ethernet counts for network-online (routable)"
+assert_contains "$wifi" "RequiredForOnline=routable" "M04 Wi-Fi counts for network-online (routable)"
+assert_contains "$out" "write /mnt/etc/systemd/system/systemd-networkd-wait-online.service.d/10-any.conf" "M04 wait-online drop-in written in the target"
+assert_contains "$out" "| ExecStart=/usr/lib/systemd/systemd-networkd-wait-online --any" "M04 wait-online succeeds when any link is routable"
+assert_not_contains "$out" "RequiredForOnline=no" "M04 no link is excluded (all-excluded makes wait-online time out)"
+run_inst plan $ARGS --ethernet-optional
+assert_eq 2 "$rc" "M04 --ethernet-optional removed (it broke wired-only machines)"
+no_destructive "M04 network"
 
 t_done

@@ -21,7 +21,7 @@ scripts/install-arch.sh plan \
   --disk /dev/disk/by-id/nvme-EXEMPLO_SERIAL \
   --confirm-serial SERIAL \
   --hostname archlinux --username usuario --timezone America/Sao_Paulo \
-  [--locale en_US.UTF-8] [--keymap us] [--hardware intel] [--ethernet-optional]
+  [--locale en_US.UTF-8] [--keymap us] [--hardware intel]
 ```
 
 O plano imprime todos os comandos, na ordem exata, sempre com o caminho `by-id`:
@@ -33,16 +33,32 @@ O plano imprime todos os comandos, na ordem exata, sempre com o caminho `by-id`:
 5. `pacstrap -K /mnt` com `install-base.txt` + `essential.txt` (+ `hardware-intel.txt`)
 6. `genfstab -U`
 7. timezone, `hwclock`, `locale.gen`/`locale.conf`, `vconsole.conf`, `hostname`
-8. rede **somente no alvo**: `20-ethernet.network`, `25-wireless.network`, `resolv.conf` stub, `systemctl enable` de networkd/resolved/timesyncd/iwd
+8. rede **somente no alvo**: `20-ethernet.network`, `25-wireless.network`, drop-in `systemd-networkd-wait-online.service.d/10-any.conf`, `resolv.conf` stub, `systemctl enable` de networkd/resolved/timesyncd/iwd
 9. usuário no grupo `wheel` com zsh, `/etc/sudoers.d/10-wheel` validado por `visudo --check`, `passwd` **interativo**, root bloqueado
 10. GRUB `x86_64-efi` e `grub-mkconfig` (microcode Intel detectado automaticamente)
 11. `umount -R /mnt`
 
 Senhas nunca são argumentos (`--password*` é recusado). Não há disco padrão, nem heurística de "primeiro disco", nem nomes `/dev/sdX`.
 
-### Política de Ethernet opcional
+### Política de rede (`network-online.target`)
 
-`--ethernet-optional` grava `[Link] RequiredForOnline=no` no perfil Ethernet: útil quando o Wi-Fi é a conexão principal e o cabo pode estar desconectado (evita a falha do `systemd-networkd-wait-online`). Não é o padrão: em desktops cabeados, `network-online.target` deve continuar esperando a Ethernet. Alternativas para outros perfis: `RequiredForOnline=routable` só na interface principal, ou `systemd-networkd-wait-online --any` via drop-in do serviço.
+Comportamento do `systemd-networkd-wait-online` (conferido no código do systemd): sem opções, espera **todos** os links gerenciados com `RequiredForOnline` diferente de `no` e exige pelo menos um online; links com `RequiredForOnline=no` são ignorados e, se **todos** forem `no`, não sobra link para esperar e o serviço expira (120 s). Com `--any`, basta **um** link exigido ficar online.
+
+Política gravada no alvo:
+
+| Arquivo | Conteúdo relevante |
+|---|---|
+| `20-ethernet.network` (`en*`, `eth*`) | `RequiredForOnline=routable` |
+| `25-wireless.network` (`wl*`) | `RequiredForOnline=routable` |
+| `systemd-networkd-wait-online.service.d/10-any.conf` | `ExecStart=` vazio + `ExecStart=/usr/lib/systemd/systemd-networkd-wait-online --any` |
+
+| Máquina | Resultado |
+|---|---|
+| Só cabo (sem Wi-Fi ou sem credenciais) | online quando a Ethernet fica roteável |
+| Laptop só Wi-Fi (cabo desconectado) | online quando o Wi-Fi fica roteável; Ethernet sem carrier não bloqueia |
+| Ambos | o primeiro link roteável libera `network-online.target` |
+
+A antiga opção `--ethernet-optional` (Ethernet `RequiredForOnline=no`) foi removida: numa máquina só cabeada ela não deixava nenhum link exigido e o wait-online expirava. Serviços que dependem de uma interface específica devem declarar isso no próprio serviço.
 
 ## Proteções
 
@@ -52,12 +68,16 @@ Senhas nunca são argumentos (`--password*` é recusado). Não há disco padrão
 | ISO live (`/run/archiso` + raiz `airootfs`) | nota | recusa (4) |
 | UEFI 64-bit | nota | recusa (4) |
 | `/dev/disk/by-id`, disco inteiro, serial confere, ≥ 20 GiB, RW | recusa (1) | recusa (4) |
-| Montado (lsblk **e** findmnt), swap, mídia de boot, raiz em uso | recusa (1) | recusa (4) |
+| Montado (lsblk **e** findmnt, inclusive subvolumes `dev[/subvol]`), swap, mídia de boot, raiz em uso | recusa (1) | recusa (4) |
+| Consulta de segurança falhou ou devolveu dados inutilizáveis (`lsblk` do disco ou da árvore, `findmnt`, tabela sem `/`, `/proc/swaps`) | recusa (1) | recusa (4) |
+| ISO live sem `/run/archiso/bootmnt` montado (mídia de boot não identificável, ex.: `copytoram`) | nota | recusa (4) |
+| `/mnt` inexistente, symlink, não vazio, ou com algo montado em `/mnt` ou abaixo | recusa (1) | recusa (4) |
+| Cada manifesto (`install-base`, `essential`, `hardware-intel`) lido e validado separadamente; vazio ou inválido | recusa (1) | recusa (1) |
 | LVM/RAID/LUKS/multipath/dm | recusa (1) | recusa (4) |
 | root | — | recusa (4) |
 | Bloqueio de validação em VM | — | **recusa (4)** |
 | Confirmação digitada `ERASE <serial>` | — | (após desbloqueio) |
-| Revalidação do disco imediatamente antes de destruir | — | (após desbloqueio) |
+| Revalidação (tabela de montagens, disco e `/mnt`) imediatamente antes de destruir | — | (após desbloqueio) |
 
 Gravações de arquivo no modo apply só são permitidas sob `/mnt` (verificado no código).
 

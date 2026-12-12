@@ -32,7 +32,7 @@ Usage:
   scripts/install-arch.sh plan  --disk /dev/disk/by-id/ID --confirm-serial SERIAL \
                                 --hostname NAME --username NAME --timezone Area/City \
                                 [--locale en_US.UTF-8] [--keymap us] \
-                                [--hardware intel|none] [--ethernet-optional]
+                                [--hardware intel|none]
   scripts/install-arch.sh apply ...same options...   (BLOCKED: not VM-validated)
   scripts/install-arch.sh --help
 
@@ -41,9 +41,15 @@ The whole disk given by --disk is erased: GPT, 1 GiB EFI system partition
 iwd + systemd-resolved, user in group wheel with zsh. Passwords are never
 accepted as arguments: they are typed interactively in passwd.
 
+Network: Ethernet and Wi-Fi both RequiredForOnline=routable, and
+systemd-networkd-wait-online runs with --any: network-online is reached as
+soon as either link is routable (wired-only, Wi-Fi-only and mixed machines).
+
 Disk rules: only /dev/disk/by-id paths; the whole disk (not a partition);
 serial must match --confirm-serial; refused when anything on it is mounted,
 used as swap, is the live boot medium, or holds LVM/RAID/LUKS/multipath.
+Refused as well when any safety query (lsblk, findmnt, /proc/swaps) fails or
+returns unusable data, and when /mnt is not an empty, unmounted directory.
 
 Options:
   --disk PATH             stable disk identifier under /dev/disk/by-id
@@ -54,8 +60,6 @@ Options:
   --locale LOCALE         default en_US.UTF-8
   --keymap KEYMAP         console keymap, default us
   --hardware intel|none   add packages/arch/hardware-intel.txt (default none)
-  --ethernet-optional     Ethernet does not gate network-online
-                          (RequiredForOnline=no; for Wi-Fi-first laptops)
 HELP
 }
 
@@ -79,7 +83,7 @@ case "$1" in
 esac
 
 DISK="" SERIAL="" HOSTNAME_ARG="" USERNAME="" TIMEZONE=""
-LOCALE="en_US.UTF-8" KEYMAP="us" HARDWARE="none" ETH_OPTIONAL=0
+LOCALE="en_US.UTF-8" KEYMAP="us" HARDWARE="none"
 
 need_value() {
     [ $# -ge 2 ] && [ -n "$2" ] || dot_die "$EXIT_USAGE" "missing value for $1"
@@ -95,7 +99,6 @@ while [ $# -gt 0 ]; do
         --locale)          need_value "$@"; LOCALE="$2"; shift 2 ;;
         --keymap)          need_value "$@"; KEYMAP="$2"; shift 2 ;;
         --hardware)        need_value "$@"; HARDWARE="$2"; shift 2 ;;
-        --ethernet-optional) ETH_OPTIONAL=1; shift ;;
         --password*|--passwd*|--root-password*)
             dot_die "$EXIT_USAGE" "passwords are never accepted as arguments; passwd asks interactively"
             ;;
@@ -144,9 +147,65 @@ env_problem() {
     if [ "$MODE" = "apply" ]; then err "$*"; else note "apply would refuse: $*"; fi
 }
 
-if [ -d "$SYSROOT/run/archiso" ] &&
-   findmnt -no SOURCE / 2>/dev/null | grep -q 'airootfs'; then
+# ------------------------------------------------------------ mounts ---
+# One read of the whole mount table feeds every mount-based check. A failed
+# or empty read is an error in every mode: missing information is never
+# taken as "nothing mounted".
+
+MOUNTS=""        # lines "SOURCE TARGET" (findmnt -r escapes spaces as \x20)
+ROOT_SRC=""
+BOOT_SRC=""
+MOUNTS_OK=0
+
+mount_source() {
+    # Strip a bind/subvolume suffix: /dev/sda2[/@home] -> /dev/sda2
+    printf '%s\n' "${1%%\[*}"
+}
+
+read_mounts() {
+    local out line src tgt
+    MOUNTS="" ROOT_SRC="" BOOT_SRC="" MOUNTS_OK=0
+    if ! out=$(findmnt -rn -o SOURCE,TARGET 2>/dev/null); then
+        err "findmnt failed: the mount table is unknown"
+        return 0
+    fi
+    if [ -z "$out" ]; then
+        err "findmnt returned an empty mount table"
+        return 0
+    fi
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        src="${line%% *}"
+        tgt="${line#* }"
+        if [ -z "$src" ] || [ "$src" = "$line" ] || [ -z "$tgt" ]; then
+            err "unparseable findmnt output"
+            return 0
+        fi
+        src=$(mount_source "$src")
+        MOUNTS="${MOUNTS:+$MOUNTS
+}$src $tgt"
+        case "$tgt" in
+            /) ROOT_SRC="$src" ;;
+            /run/archiso/bootmnt) BOOT_SRC="$src" ;;
+        esac
+    done <<FINDMNT
+$out
+FINDMNT
+    if [ -z "$ROOT_SRC" ]; then
+        err "the mount table has no root (/) entry"
+        return 0
+    fi
+    MOUNTS_OK=1
+}
+
+read_mounts
+
+if [ -d "$SYSROOT/run/archiso" ] && [ "$ROOT_SRC" = "airootfs" ]; then
     LIVE=1
+    if [ -z "$BOOT_SRC" ]; then
+        # copytoram or an unusual boot: the boot medium cannot be excluded.
+        env_problem "live boot medium not found at /run/archiso/bootmnt (boot without copytoram so it can be excluded)"
+    fi
 else
     LIVE=0
     env_problem "not running from the Arch Linux live ISO (/run/archiso and airootfs root not found)"
@@ -200,13 +259,20 @@ resolve_disk() {
 
 validate_disk() {
     # Fills DEV, DISK_SIZE, PARTS; appends to ERRORS. Safe to call repeatedly.
+    # Every query must succeed and return parseable data: a failed or empty
+    # answer is an error, never "no risk found".
     PARTS=()
     resolve_disk || return 0
-    local info type size serial ro rm line name ptype mnt fstype src sources swaps boot
+    local info type size serial ro rm line name ptype mnt fstype src swaps tree first=1
     info=$(lsblk -bdnP -o NAME,TYPE,SIZE,SERIAL,RO,RM,MODEL "$DEV" 2>/dev/null) || {
         err "lsblk cannot read $DEV"
         return 0
     }
+    if [ "$(printf '%s\n' "$info" | sed '/^$/d' | wc -l | tr -d ' ')" != 1 ] ||
+       [ "$(kv NAME "$info")" != "${DEV#/dev/}" ]; then
+        err "lsblk returned unexpected data for $DEV"
+        return 0
+    fi
     type=$(kv TYPE "$info")
     size=$(kv SIZE "$info")
     serial=$(kv SERIAL "$info")
@@ -227,13 +293,29 @@ validate_disk() {
     fi
     [ "$rm" != "1" ] || note "$DEV is removable media"
 
-    # Children: partitions and anything stacked on them.
+    # Children: partitions and anything stacked on them. The first line
+    # must be the disk itself; an unreadable tree is an error.
+    if ! tree=$(lsblk -nP -p -o NAME,TYPE,MOUNTPOINT,FSTYPE "$DEV" 2>/dev/null); then
+        err "lsblk cannot list partitions and holders of $DEV"
+        return 0
+    fi
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         name=$(kv NAME "$line")
         ptype=$(kv TYPE "$line")
         mnt=$(kv MOUNTPOINT "$line")
         fstype=$(kv FSTYPE "$line")
+        if [ -z "$name" ] || [ -z "$ptype" ]; then
+            err "unparseable lsblk output for $DEV"
+            return 0
+        fi
+        if [ "$first" -eq 1 ]; then
+            first=0
+            if [ "$name" != "$DEV" ] || [ "$ptype" != "disk" ]; then
+                err "lsblk tree of $DEV does not start with the disk itself"
+                return 0
+            fi
+        fi
         [ "$name" = "$DEV" ] || PARTS+=("$name")
         case "$ptype" in
             disk|part) ;;
@@ -245,36 +327,64 @@ validate_disk() {
         esac
         [ -z "$mnt" ] || err "$name is mounted at $mnt"
     done <<LSBLK
-$(lsblk -nP -p -o NAME,TYPE,MOUNTPOINT,FSTYPE "$DEV" 2>/dev/null)
+$tree
 LSBLK
+    if [ "$first" -eq 1 ]; then
+        err "lsblk returned no device tree for $DEV"
+        return 0
+    fi
 
     # Double-check mounts, swap and boot medium independently of lsblk.
-    sources=$(findmnt -rno SOURCE 2>/dev/null || true)
-    swaps=""
-    [ -r "$SYSROOT/proc/swaps" ] && swaps=$(awk 'NR>1 {print $1}' "$SYSROOT/proc/swaps")
-    boot=$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || true)
-    local rootsrc
-    rootsrc=$(findmnt -no SOURCE / 2>/dev/null || true)
+    if [ ! -r "$SYSROOT/proc/swaps" ] ||
+       ! swaps=$(awk 'NR == 1 { if ($1 != "Filename") bad = 1; next } { print $1 } END { if (NR == 0 || bad) exit 1 }' "$SYSROOT/proc/swaps" 2>/dev/null); then
+        err "cannot read /proc/swaps: active swap unknown"
+        swaps=""
+    fi
     for src in "$DEV" ${PARTS[@]+"${PARTS[@]}"}; do
-        if printf '%s\n' "$sources" | grep -Fxq -- "$src"; then
+        if [ "$MOUNTS_OK" -eq 1 ] &&
+           printf '%s\n' "$MOUNTS" | awk -v s="$src" '$1 == s { found = 1 } END { exit !found }'; then
             err "$src is mounted"
         fi
         if printf '%s\n' "$swaps" | grep -Fxq -- "$src"; then
             err "$src is active swap"
         fi
-        if [ -n "$boot" ] && [ "$boot" = "$src" ]; then
+        if [ -n "$BOOT_SRC" ] && [ "$BOOT_SRC" = "$src" ]; then
             err "$src is the live boot medium"
         fi
-        if [ -n "$rootsrc" ] && [ "$rootsrc" = "$src" ]; then
+        if [ "$ROOT_SRC" = "$src" ]; then
             err "$src holds the running root filesystem"
         fi
     done
 }
 
-validate_disk
+validate_target() {
+    # /mnt must be a real, empty directory with nothing mounted on it or
+    # below it: the installation never writes into a busy tree.
+    local mnt="$SYSROOT/mnt" entries
+    if [ -L "$mnt" ]; then
+        err "/mnt is a symlink"
+    elif [ ! -d "$mnt" ]; then
+        err "/mnt does not exist or is not a directory"
+    elif ! entries=$(ls -A "$mnt" 2>/dev/null); then
+        err "cannot list /mnt"
+    elif [ -n "$entries" ]; then
+        err "/mnt is not empty"
+    fi
+    if [ "$MOUNTS_OK" -eq 1 ]; then
+        local busy
+        busy=$(printf '%s\n' "$MOUNTS" | awk '$2 == "/mnt" || index($2, "/mnt/") == 1 { print $2 }')
+        if [ -n "$busy" ]; then
+            err "something is mounted at /mnt or below: $(printf '%s' "$busy" | tr '\n' ' ')"
+        fi
+    fi
+}
 
-if [ "$MODE" = "apply" ] && [ "$(id -u)" -ne 0 ]; then
-    err "apply must run as root inside the live ISO"
+validate_disk
+validate_target
+
+if [ "$MODE" = "apply" ]; then
+    uid=$(id -u 2>/dev/null) || uid=""
+    [ "$uid" = "0" ] || err "apply must run as root inside the live ISO"
 fi
 
 if [ "${#ERRORS[@]}" -gt 0 ]; then
@@ -289,14 +399,22 @@ fi
 PART_ESP="${DISK}-part1"
 PART_ROOT="${DISK}-part2"
 
-PKGS=$(
-    dot_manifest_read "$REPO/packages/arch/install-base.txt"
-    dot_manifest_read "$REPO/packages/arch/essential.txt"
-    if [ "$HARDWARE" = "intel" ]; then
-        dot_manifest_read "$REPO/packages/arch/hardware-intel.txt"
+# Each manifest is read and checked on its own: a failure in one can never
+# be hidden by the status of another.
+PKGS=""
+add_manifest() {
+    local file="$REPO/packages/arch/$1" list
+    if ! list=$(dot_manifest_read "$file"); then
+        dot_die "$EXIT_FAIL" "invalid manifest $file (run scripts/validate-manifests.sh)"
     fi
-) || dot_die "$EXIT_FAIL" "invalid manifests (run scripts/validate-manifests.sh)"
-PKGS=$(printf '%s\n' "$PKGS" | tr '\n' ' ' | sed 's/ $//')
+    [ -n "$list" ] || dot_die "$EXIT_FAIL" "empty manifest $file"
+    PKGS="${PKGS:+$PKGS }$(printf '%s\n' "$list" | tr '\n' ' ' | sed 's/ $//')"
+}
+add_manifest install-base.txt
+add_manifest essential.txt
+if [ "$HARDWARE" = "intel" ]; then
+    add_manifest hardware-intel.txt
+fi
 
 STEP=0
 step() {
@@ -380,15 +498,17 @@ print_plan() {
     printf '%s\n' "$HOSTNAME_ARG" | write_file /mnt/etc/hostname 0644
 
     step "Network inside the new system only (systemd-networkd, iwd, resolved)"
-    {
-        printf '[Match]\nName=en*\nName=eth*\n\n'
-        if [ "$ETH_OPTIONAL" -eq 1 ]; then
-            printf '[Link]\nRequiredForOnline=no\n\n'
-        fi
-        printf '[Network]\nDHCP=yes\nMulticastDNS=yes\n\n[DHCPv4]\nRouteMetric=100\n\n[IPv6AcceptRA]\nRouteMetric=100'
-    } | write_file /mnt/etc/systemd/network/20-ethernet.network 0644
+    # Both links count for network-online, and wait-online uses --any: it
+    # succeeds as soon as ONE of them is routable. Wired-only machines
+    # (no Wi-Fi link), Wi-Fi-only laptops (cable unplugged) and mixed setups
+    # all reach network-online. RequiredForOnline=no on every link would
+    # make wait-online time out (it then has no link to wait for).
+    printf '[Match]\nName=en*\nName=eth*\n\n[Link]\nRequiredForOnline=routable\n\n[Network]\nDHCP=yes\nMulticastDNS=yes\n\n[DHCPv4]\nRouteMetric=100\n\n[IPv6AcceptRA]\nRouteMetric=100' |
+        write_file /mnt/etc/systemd/network/20-ethernet.network 0644
     printf '[Match]\nName=wl*\n\n[Link]\nRequiredForOnline=routable\n\n[Network]\nDHCP=yes\nIgnoreCarrierLoss=3s\n\n[DHCPv4]\nRouteMetric=600\n\n[IPv6AcceptRA]\nRouteMetric=600' |
         write_file /mnt/etc/systemd/network/25-wireless.network 0644
+    printf '[Service]\nExecStart=\nExecStart=/usr/lib/systemd/systemd-networkd-wait-online --any' |
+        write_file /mnt/etc/systemd/system/systemd-networkd-wait-online.service.d/10-any.conf 0644
     run ln -sf ../run/systemd/resolve/stub-resolv.conf /mnt/etc/resolv.conf
     run arch-chroot /mnt systemctl enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service iwd.service
     printf '  note: Wi-Fi credentials are entered after first boot with iwctl; nothing is copied from the live system\n'
@@ -434,7 +554,9 @@ read -r answer || true
 
 # Re-validate immediately before the first destructive command.
 ERRORS=()
+read_mounts
 validate_disk
+validate_target
 if [ "${#ERRORS[@]}" -gt 0 ]; then
     for e in "${ERRORS[@]}"; do printf '  x %s\n' "$e" >&2; done
     dot_die "$EXIT_REFUSED" "disk state changed since validation; nothing changed"
