@@ -1,0 +1,82 @@
+# Test suite on platforms this repository targets but a developer host may
+# not have: Arch Linux (as an unprivileged user, the suite refuses root),
+# macOS with the system /bin/bash 3.2 and BSD tools, plus ShellCheck.
+# No secrets, read-only token, third-party actions pinned by commit SHA.
+# Nothing here touches a real system: the suite only uses temporary HOMEs
+# and mocks. Dependencies are installed into the disposable CI machines only.
+
+name: tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - "packages/**"
+      - ".stowrc"
+      - ".github/workflows/tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arch:
+    name: Arch Linux (container, unprivileged user)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - name: Install test dependencies (disposable container)
+        run: pacman -Syu --noconfirm --needed git stow perl zsh vim fzf fd ripgrep bat eza zoxide
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run the suite as an unprivileged user
+        run: |
+          useradd --create-home tester
+          cp -a "$GITHUB_WORKSPACE" /home/tester/repo
+          chown -R tester: /home/tester/repo
+          runuser -u tester -- bash -c 'git config --global --add safe.directory /home/tester/repo && cd /home/tester/repo && stow --version && bash tests/run.sh'
+
+  macos:
+    name: macOS (/bin/bash 3.2, BSD tools)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install GNU Stow (disposable runner)
+        run: brew install stow
+      - name: Make /bin/bash the first bash in PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
+          echo "$RUNNER_TEMP/bash32" >> "$GITHUB_PATH"
+      - name: Check the interpreter is Bash 3.2
+        run: |
+          bash --version | head -n 1
+          bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ] && [ "${BASH_VERSINFO[1]}" -eq 2 ]'
+      - name: Run the suite
+        run: bash tests/run.sh
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ShellCheck (warnings and errors)
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck --version
+          shellcheck -x -S warning scripts/*.sh scripts/lib/common.sh tests/run.sh tests/test_*.sh tests/lib/assert.sh tests/mocks/mocks.sh
