@@ -101,11 +101,13 @@ Portabilidade: scripts em Bash compatível com **3.2** (sem arrays associativos,
 
 ## 6. Stow
 
-- Execução sempre com `--dir=<repo>` e `--target=<HOME>` explícitos, a partir do diretório do repositório (para ler o `.stowrc`).
+- Execução sempre com `--dir=<repo>` e `--target=<HOME>` explícitos e **isolada de opções externas** (`dot_stow_exec` em `scripts/lib/common.sh`): o Stow aplica `--adopt`, `--override`, `--defer`, `--dotfiles`, `--compat` e `--simulate` vindos de `~/.stowrc` ou `./.stowrc` (só `-D`/`-R`/`-S` e nomes de pacote são ignorados ali). Por isso doctor e bootstrap rodam o Stow com `HOME=/dev/null` (nenhum arquivo pode existir abaixo de um dispositivo de caractere: nem `~/.stowrc` nem `~/.stow-global-ignore` são lidos), a partir de `/` (sem `./.stowrc`) e sem `PERL5OPT`/`PERL5LIB`/`PERLLIB`/`PERL5DB`/`STOW_DIR`; as opções do repositório são passadas explicitamente.
+- O `.stowrc` do repositório só aceita linhas `--no-folding` (obrigatória) e `--ignore='REGEX'`; qualquer outra linha (inclusive comentários, `--adopt`, `--target`, `--dotfiles`) bloqueia doctor (FAIL) e bootstrap (recusa).
+- A simulação só pode conter operações `LINK`/`MKDIR`; `MV` (adoção), `UNLINK`, `RMDIR` ou linhas desconhecidas bloqueiam o apply. A execução real é verificada da mesma forma e, em seguida, revalidada por nova simulação.
 - `--no-folding` mantém `.config`, `.vim` e `.local/bin` como diretórios reais.
 - `.stowrc` é lido com `shellwords`: fora de aspas, `\.` vira `.`. Todas as regex agora estão entre **aspas simples**, o que torna exatas regras como `\.bak$` (antes efetivamente `.bak$`).
 - Regra estrutural `^[^.][^/]*(/.*)?$`: todo item legítimo de topo é um dotfile, então qualquer item de topo sem ponto (README, docs, packages, scripts, tests, base.sh, futuros AGENTS.md/Makefile) é ignorado. As regras nominais foram mantidas como documentação explícita.
-- A lista padrão do Stow (`.git`, `.gitignore`, README…) só se aplica se **não** existir `~/.stow-global-ignore` nem `.stow-local-ignore`; o doctor avisa se existirem.
+- A lista padrão do Stow (`.git`, `.gitignore`, README…) só se aplica se **não** existir `.stow-local-ignore` no repositório (o doctor avisa). `~/.stow-global-ignore` e `~/.stowrc` são ignorados pelos scripts, mas continuam valendo para execuções manuais do `stow`: doctor e bootstrap avisam quando existem.
 - Exclusões por plataforma (passadas pelo bootstrap na linha de comando):
   - macOS: `^\.config/i3(/.*)?$`, `^\.config/i3status(/.*)?$`
   - Arch: `^\.local/bin/rex-yubikey$`
@@ -165,7 +167,12 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 | D10 | Testes em Bash puro com mocks no `PATH` | ShellCheck/bats ausentes no host; não instalar ferramentas sem autorização |
 | D11 | `iwd` em `install-base.txt` (não em `system.txt`) | instalação nova precisa de Wi-Fi no primeiro boot; no host existente já está instalado |
 | D12 | Instalador: ESP de 1 GiB em `/boot`, raiz ext4 única, sem swap em disco | layout simples e verificável; zram fica no perfil `system`; `/home` separado pode ser adicionado após validação em VM |
-| D13 | Harness de testes recusa qualquer caminho fora de `$TMPDIR/dotfiles-test.XXXXXX` | regressão: um `TMPDIR` obsoleto gerou caminho de sandbox vazio durante o desenvolvimento; todas as escritas foram negadas por permissão e nada mudou, mas a classe de erro foi eliminada |
+| D13 | Harness de testes recusa qualquer caminho fora de `$TMPDIR/dotfiles-test.XXXXXX`, recusa rodar como root e valida caminhos canônicos (sem `.`/`..`, sem symlink no caminho, ancestral existente resolvido dentro da sandbox) em toda escrita/remoção (`t_within_sandbox`, `t_rm`) | regressão: um `TMPDIR` obsoleto gerou caminho de sandbox vazio durante o desenvolvimento; todas as escritas foram negadas por permissão e nada mudou, mas a classe de erro foi eliminada. Endurecido após a auditoria do PR #1 |
+| D14 | Stow isolado: `HOME=/dev/null`, diretório `/`, ambiente Perl/Stow limpo, allowlist do `.stowrc` do repositório, plano só `LINK`/`MKDIR` | auditoria H03: `--adopt` em `~/.stowrc` é aplicado pelo Stow e moveria arquivos do usuário para dentro do repositório (reproduzido com Stow 2.4.1 em HOME temporário) |
+| D15 | Consultas de segurança falham fechado: `pacman -T` (0 = nada falta, 127 = lista, outro = erro), `lsblk`, `findmnt`, `/proc/swaps`, mídia de boot, `/mnt` | auditoria H01/H02/H04: ausência de informação nunca é interpretada como ausência de risco |
+| D16 | Rede do instalador: Ethernet e Wi-Fi com `RequiredForOnline=routable` e drop-in `systemd-networkd-wait-online --any`; `--ethernet-optional` removido | auditoria M04: com `RequiredForOnline=no` em todos os links o wait-online não tem link para esperar e expira; `--any` atende máquinas só cabeadas, só Wi-Fi e mistas |
+| D17 | Bootstrap sai com 1 quando o doctor final reporta FAIL; `--sync-upgrade` sempre executa `pacman -Syu` (com `--needed -- pacotes` se faltar algo) | auditoria M01/M02 |
+| D18 | CI no GitHub Actions: Arch (contêiner, usuário sem privilégios), macOS com `/bin/bash` 3.2 e ShellCheck; ações fixadas por SHA, `permissions: contents: read`, sem segredos | auditoria: cobrir o que não pode ser executado neste host. Ainda não executado: os resultados aparecem no PR |
 
 ## 11. Critérios de aceitação
 
