@@ -1,4 +1,6 @@
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2034
+# SC2034 is off file-wide: this library defines globals (EXIT_*, DOT_OS,
+# DOT_PROFILES, ...) that only the scripts sourcing it read.
 # Shared helpers for doctor.sh, bootstrap.sh, install-arch.sh and
 # validate-manifests.sh. This file is code (reviewed), never data.
 #

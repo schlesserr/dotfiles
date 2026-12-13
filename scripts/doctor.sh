@@ -1,4 +1,6 @@
 #!/bin/bash
+# shellcheck disable=SC2088
+# SC2088 is off file-wide: "~/..." in report messages is display text, never a path.
 # doctor.sh — read-only diagnosis of the dotfiles environment.
 #
 # Never installs, writes, refreshes package databases, asks for sudo, starts

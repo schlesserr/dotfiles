@@ -1,4 +1,7 @@
 #!/bin/bash
+# shellcheck disable=SC2046
+# SC2046 is off file-wide: package lists from all_pkgs are split on purpose
+# (names come from manifests validated against the package-name regex).
 # doctor.sh: platforms, profiles, missing tools, services, Stow state, exit
 # codes, and proof of no side effects (snapshots + forbidden mock calls).
 

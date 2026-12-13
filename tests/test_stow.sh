@@ -90,7 +90,6 @@ snap=$(t_snapshot "$HOME")
 apply_stow
 assert_eq 0 "$rc" "arch: second apply succeeds"
 assert_contains "$out" "dotfiles already linked" "arch: second apply has nothing to link"
-log_dir="$HOME/.local/state/dotfiles"
 assert_eq "$(printf '%s\n' "$snap" | grep -v "local/state/dotfiles")" "$(t_snapshot "$HOME" | grep -v "local/state/dotfiles")" "arch: second apply changes nothing but its log"
 
 # ---------------------------------------------------------------- macOS ---
@@ -164,7 +163,7 @@ unset PERL5OPT STOW_DIR
 assert_eq 0 "$rc" "H03 hostile ~/.stowrc, ~/.stow-global-ignore, PERL5OPT and STOW_DIR: apply succeeds"
 expected=$(printf '%s\n%s\n' "$COMMON_LINKS" "$ARCH_ONLY" | LC_ALL=C sort)
 assert_eq "$expected" "$(linked_set | grep -vx '.stowrc' | grep -vx '.stow-global-ignore')" "H03 exactly the reviewed link set (no --ignore/--dotfiles/--simulate from ~/.stowrc)"
-assert_eq "" "$(ls -A "$T_TMP/elsewhere" "$T_TMP/otherdir" | grep -v ':$' | sed '/^$/d')" "H03 --target/--dir/STOW_DIR from the environment not used"
+assert_eq "" "$(find "$T_TMP/elsewhere" "$T_TMP/otherdir" -mindepth 1)" "H03 --target/--dir/STOW_DIR from the environment not used"
 check_links_valid "H03 hostile options"
 for d in .config .vim .config/i3; do
     assert_real_dir "$HOME/$d" "H03 ~/$d still a real directory (--no-folding kept)"

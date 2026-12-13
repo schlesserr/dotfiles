@@ -1,4 +1,7 @@
 #!/bin/bash
+# shellcheck disable=SC2046
+# SC2046 is off file-wide: package lists from all_pkgs are split on purpose
+# (names come from manifests validated against the package-name regex).
 # bootstrap.sh: arguments, dry-run default, explicit apply, package manager
 # commands (mocked), failures, idempotence, refusals.
 

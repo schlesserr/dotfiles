@@ -338,6 +338,8 @@ t_arch_complete() {
     # "installed" for the pacman mock.
     local repo="$1" p
     shift
+    # Validated package names, split on purpose.
+    # shellcheck disable=SC2046
     t_pacman_installed $(for p in "$@"; do dot_manifest_read "$(dot_profile_manifest "$repo" arch "$p")"; done)
 }
 
