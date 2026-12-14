@@ -20,15 +20,15 @@ setup_live() {
     printf 'Filename\tType\tSize\tUsed\tPriority\n' > "$SR/proc/swaps"
     touch "$SR/dev/sda"
     ln -s ../../sda "$SR/dev/disk/by-id/$ID"
-    mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt'
+    mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt'
     disk_fixture disk 256060514304 SN123 0
-    printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda1" TYPE="part" MOUNTPOINT="" FSTYPE="vfat"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
+    printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\nNAME="/dev/sda1" TYPE="part" MOUNTPOINT="" FSTYPE="vfat" MAJ:MIN="8:1"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4" MAJ:MIN="8:2"\n' > "$MOCK_FIX/lsblk/sda.tree"
     export INSTALL_ARCH_TEST_SYSROOT="$SR"
     INST="$T_REPO/scripts/install-arch.sh"
 }
 
 mounts() {
-    # mounts "SOURCE TARGET"... -> whole mount table seen by findmnt
+    # mounts "MAJ:MIN SOURCE TARGET"... -> whole mount table seen by findmnt
     printf '%s\n' "$@" > "$MOCK_FIX/findmnt/all"
 }
 
@@ -162,25 +162,25 @@ refuse "read-only disk" "read-only"
 setup_live; disk_fixture disk 8589934592 SN123 0
 refuse "disk smaller than 20 GiB" "smaller than 20 GiB"
 
-setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="/home" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="/home" FSTYPE="ext4" MAJ:MIN="8:2"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "mounted partition (lsblk)" "is mounted at /home"
 
-setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sda2 /home'
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:2 /dev/sda2 /home'
 refuse "mounted partition (findmnt)" "/dev/sda2 is mounted"
 
 setup_live; printf '/dev/sda2 partition 8G 0 -2\n' >> "$SR/proc/swaps"
 refuse "active swap" "active swap"
 
-setup_live; mounts 'airootfs /' '/dev/sda1 /run/archiso/bootmnt'
+setup_live; mounts '0:20 airootfs /' '8:1 /dev/sda1 /run/archiso/bootmnt'
 refuse "live boot medium" "live boot medium"
 
-setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="LVM2_member"\nNAME="/dev/mapper/vg-root" TYPE="lvm" MOUNTPOINT="" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="LVM2_member" MAJ:MIN="8:2"\nNAME="/dev/mapper/vg-root" TYPE="lvm" MOUNTPOINT="" FSTYPE="ext4" MAJ:MIN="254:0"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "LVM" "not supported"
 
-setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="crypto_LUKS"\n' > "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="crypto_LUKS" MAJ:MIN="8:2"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "LUKS" "crypto_LUKS"
 
-setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\nNAME="/dev/md0" TYPE="raid1" MOUNTPOINT="" FSTYPE=""\n' > "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\nNAME="/dev/md0" TYPE="raid1" MOUNTPOINT="" FSTYPE="" MAJ:MIN="9:0"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "RAID" "raid1"
 
 setup_live; t_rm "$SR/dev/disk/by-id/$ID"; touch "$SR/dev/dm-0"; ln -s ../../dm-0 "$SR/dev/disk/by-id/$ID"
@@ -220,10 +220,10 @@ refuse "H01 lsblk tree query fails" "cannot list partitions and holders"
 setup_live; : > "$MOCK_FIX/lsblk/sda.tree"
 refuse "H01 lsblk tree empty" "no device tree"
 
-setup_live; printf 'NAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4"\n' > "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4" MAJ:MIN="8:2"\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "H01 lsblk tree without the disk line" "does not start with the disk itself"
 
-setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE=""\ngarbage\n' > "$MOCK_FIX/lsblk/sda.tree"
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\ngarbage\n' > "$MOCK_FIX/lsblk/sda.tree"
 refuse "H01 lsblk tree unparseable" "unparseable lsblk output"
 
 setup_live; printf 'NAME="sdb" TYPE="disk" SIZE="256060514304" SERIAL="SN123" RO="0" RM="0" MODEL="x"\n' > "$MOCK_FIX/lsblk/sda.disk"
@@ -235,10 +235,10 @@ refuse "H01 findmnt fails" "findmnt failed"
 setup_live; : > "$MOCK_FIX/findmnt/all"
 refuse "H01 findmnt empty" "empty mount table"
 
-setup_live; mounts '/dev/sdb1 /run/archiso/bootmnt'
+setup_live; mounts '8:17 /dev/sdb1 /run/archiso/bootmnt'
 refuse "H01 mount table without root" "no root (/) entry"
 
-setup_live; mounts 'airootfs /' 'garbage'
+setup_live; mounts '0:20 airootfs /' 'garbage'
 refuse "H01 findmnt unparseable" "unparseable findmnt output"
 
 setup_live; t_rm "$SR/proc/swaps"
@@ -250,10 +250,74 @@ refuse "H01 /proc/swaps malformed" "cannot read /proc/swaps"
 setup_live; : > "$SR/proc/swaps"
 refuse "H01 /proc/swaps empty" "cannot read /proc/swaps"
 
-setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sda2[/@home] /home'
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:45 /dev/sda2[/@home] /home'
 refuse "H01 btrfs subvolume mount of a target partition" "/dev/sda2 is mounted"
 
-setup_live; mounts 'airootfs /'
+# ------------------- device identity: major:minor and resolved aliases ---
+# Mount sources may be aliases of the target's partitions; the device number
+# (findmnt MAJ:MIN) and the resolved /dev symlink both identify them.
+alias_link() {
+    # alias_link by-uuid/NAME TARGET-NODE -> $SR/dev/disk/by-uuid/NAME -> ../../NODE
+    mkdir -p "$SR/dev/disk/${1%/*}"
+    touch "$SR/dev/$2"
+    ln -s "../../$2" "$SR/dev/disk/$1"
+}
+
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:2 /dev/root /home'
+refuse "devno: partition mounted under an alias name (/dev/root)" "/dev/sda2 is mounted at /home (device 8:2)"
+
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:0 /dev/whole /srv'
+refuse "devno: whole disk mounted under another name" "/dev/sda is mounted at /srv (device 8:0)"
+
+setup_live; alias_link by-uuid/abcd sda2
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:45 /dev/disk/by-uuid/abcd[/@home] /home'
+refuse "alias: btrfs subvolume through /dev/disk/by-uuid (anonymous devno)" "/dev/sda2 is mounted at /home"
+
+setup_live; alias_link by-partlabel/root sda2; mkdir -p "$SR/dev/mapper"; ln -s ../disk/by-partlabel/root "$SR/dev/mapper/chain"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:46 /dev/mapper/chain /data'
+refuse "alias: chain of symlinks resolved to the kernel name" "/dev/sda2 is mounted at /data"
+
+setup_live; alias_link by-label/ARCH_202612 sda1
+mounts '0:20 airootfs /' '0:50 /dev/disk/by-label/ARCH_202612 /run/archiso/bootmnt'
+refuse "alias: boot medium mounted through /dev/disk/by-label" "/dev/sda1 is the live boot medium"
+
+setup_live; mounts '0:20 airootfs /' '8:1 /dev/sr9 /run/archiso/bootmnt'
+refuse "devno: boot medium with the same device number" "/dev/sda1 is the live boot medium"
+
+setup_live; mounts '8:2 /dev/root /' '8:17 /dev/sdb1 /run/archiso/bootmnt'
+refuse "devno: running root on a target partition" "/dev/sda2 holds the running root filesystem"
+
+setup_live; alias_link by-uuid/swp sda2; printf '/dev/disk/by-uuid/swp partition 8G 0 -2\n' >> "$SR/proc/swaps"
+refuse "alias: swap listed through a /dev/disk alias" "/dev/sda2 is active swap"
+
+setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s loop2 "$SR/dev/disk/by-uuid/loop1"; ln -s loop1 "$SR/dev/disk/by-uuid/loop2"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:47 /dev/disk/by-uuid/loop1 /data'
+refuse "alias: unresolvable symlink loop" "cannot resolve the mounted device /dev/disk/by-uuid/loop1"
+
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:x /dev/sdc1 /data'
+refuse "findmnt MAJ:MIN malformed" "unparseable findmnt output"
+
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /data'
+refuse "findmnt line without MAJ:MIN" "unparseable findmnt output"
+
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="8:0"\nNAME="/dev/sda1" TYPE="part" MOUNTPOINT="" FSTYPE="vfat"\n' > "$MOCK_FIX/lsblk/sda.tree"
+refuse "lsblk tree without MAJ:MIN" "unparseable lsblk output"
+
+setup_live; printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ:MIN="0:5"\n' > "$MOCK_FIX/lsblk/sda.tree"
+refuse "lsblk tree with an anonymous (major 0) device number" "unparseable lsblk output"
+
+# No false positive: other devices, their aliases, numbers that only share a
+# prefix (8:20 is not 8:2), and the --shell spelling MAJ_MIN.
+setup_live; alias_link by-uuid/other sdb4; alias_link by-label/ARCH sr0
+mounts '0:20 airootfs /' '11:0 /dev/disk/by-label/ARCH /run/archiso/bootmnt' '8:20 /dev/disk/by-uuid/other /data' '0:48 /dev/sdb4[/@x] /x' '8:21 /dev/sdb5 /y'
+printf 'Filename\tType\tSize\tUsed\tPriority\n/dev/zram0 partition 8G 0 100\n' > "$SR/proc/swaps"
+printf 'NAME="/dev/sda" TYPE="disk" MOUNTPOINT="" FSTYPE="" MAJ_MIN="8:0"\nNAME="/dev/sda1" TYPE="part" MOUNTPOINT="" FSTYPE="vfat" MAJ_MIN="8:1"\nNAME="/dev/sda2" TYPE="part" MOUNTPOINT="" FSTYPE="ext4" MAJ_MIN="8:2"\n' > "$MOCK_FIX/lsblk/sda.tree"
+run_inst plan $ARGS
+assert_eq 0 "$rc" "devno/alias: other devices and their aliases are not the target"
+assert_not_contains "$out" "is mounted" "devno/alias: no false mount report"
+no_destructive "devno/alias: unrelated mounts"
+
+setup_live; mounts '0:20 airootfs /'
 run_inst plan $ARGS
 assert_eq 0 "$rc" "H01 live without boot medium mount: plan still prints"
 assert_contains "$out" "apply would refuse: live boot medium not found" "H01 unknown boot medium noted in plan"
@@ -279,13 +343,13 @@ refuse "H02 /mnt missing" "/mnt does not exist"
 setup_live; t_rm "$SR/mnt"; mkdir -p "$T_TMP/elsewhere"; ln -s "$T_TMP/elsewhere" "$SR/mnt"
 refuse "H02 /mnt is a symlink" "/mnt is a symlink"
 
-setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /mnt'
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:33 /dev/sdc1 /mnt'
 refuse "H02 something mounted on /mnt" "mounted at /mnt or below: /mnt"
 
-setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /mnt/boot'
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:33 /dev/sdc1 /mnt/boot'
 refuse "H02 submount below /mnt" "mounted at /mnt or below: /mnt/boot"
 
-setup_live; mounts 'airootfs /' '/dev/sdb1 /run/archiso/bootmnt' '/dev/sdc1 /mnt2' '/dev/sdc2 /media/mnt'
+setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:33 /dev/sdc1 /mnt2' '8:34 /dev/sdc2 /media/mnt'
 run_inst plan $ARGS
 assert_eq 0 "$rc" "H02 /mnt2 and /media/mnt are not /mnt"
 no_destructive "H02 similar paths"

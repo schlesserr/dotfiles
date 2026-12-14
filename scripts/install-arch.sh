@@ -48,6 +48,8 @@ soon as either link is routable (wired-only, Wi-Fi-only and mixed machines).
 Disk rules: only /dev/disk/by-id paths; the whole disk (not a partition);
 serial must match --confirm-serial; refused when anything on it is mounted,
 used as swap, is the live boot medium, or holds LVM/RAID/LUKS/multipath.
+Mounted devices are matched by kernel name, by resolved /dev alias
+(/dev/disk/by-*) and by major:minor number, never by path text alone.
 Refused as well when any safety query (lsblk, findmnt, /proc/swaps) fails or
 returns unusable data, and when /mnt is not an empty, unmounted directory.
 
@@ -152,9 +154,11 @@ env_problem() {
 # or empty read is an error in every mode: missing information is never
 # taken as "nothing mounted".
 
-MOUNTS=""        # lines "SOURCE TARGET" (findmnt -r escapes spaces as \x20)
+MOUNTS=""        # lines "MAJ:MIN SOURCE TARGET" (findmnt -r escapes spaces as \x20)
 ROOT_SRC=""
+ROOT_DEVNO=""
 BOOT_SRC=""
+BOOT_DEVNO=""
 MOUNTS_OK=0
 
 mount_source() {
@@ -162,10 +166,52 @@ mount_source() {
     printf '%s\n' "${1%%\[*}"
 }
 
+valid_devno() {
+    # valid_devno MAJ:MIN -> 0 for two decimal numbers separated by ":"
+    case "$1" in
+        ''|*[!0-9:]*|:*|*:|*:*:*) return 1 ;;
+        *:*) return 0 ;;
+    esac
+    return 1
+}
+
+canon_dev() {
+    # canon_dev PATH -> PATH with every symlink hop resolved (inside SYSROOT
+    # for the tests), e.g. /dev/disk/by-uuid/X -> /dev/sda2. A path that is
+    # not a symlink is printed unchanged. 1 when a hop cannot be resolved,
+    # leaves SYSROOT or the chain is longer than 16 links.
+    local p="$1" hops=0 target dir root=""
+    if [ -n "$SYSROOT" ]; then
+        root=$(cd -P "$SYSROOT" 2>/dev/null && pwd -P) || return 1
+    fi
+    while [ -L "$SYSROOT$p" ]; do
+        hops=$((hops + 1))
+        [ "$hops" -le 16 ] || return 1
+        target=$(readlink "$SYSROOT$p") || return 1
+        case "$target" in
+            '') return 1 ;;
+            /*) p="$target" ;;
+            *)
+                dir=$(cd -P "$SYSROOT$(dirname "$p")/$(dirname "$target")" 2>/dev/null && pwd -P) || return 1
+                case "$dir" in
+                    "$root"|"$root"/*) ;;
+                    *) return 1 ;;
+                esac
+                p="${dir#"$root"}/$(basename "$target")"
+                ;;
+        esac
+    done
+    printf '%s\n' "$p"
+}
+
 read_mounts() {
-    local out line src tgt
-    MOUNTS="" ROOT_SRC="" BOOT_SRC="" MOUNTS_OK=0
-    if ! out=$(findmnt -rn -o SOURCE,TARGET 2>/dev/null); then
+    # MAJ:MIN is the device number of the mounted filesystem: it identifies
+    # the partition even when SOURCE is an alias such as /dev/root or a
+    # /dev/disk/by-* path. It is anonymous (major 0) for btrfs, overlay or
+    # tmpfs, so SOURCE is also kept, with /dev symlinks resolved.
+    local out line rest devno src raw tgt
+    MOUNTS="" ROOT_SRC="" ROOT_DEVNO="" BOOT_SRC="" BOOT_DEVNO="" MOUNTS_OK=0
+    if ! out=$(findmnt -rn -o MAJ:MIN,SOURCE,TARGET 2>/dev/null); then
         err "findmnt failed: the mount table is unknown"
         return 0
     fi
@@ -175,18 +221,30 @@ read_mounts() {
     fi
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        src="${line%% *}"
-        tgt="${line#* }"
-        if [ -z "$src" ] || [ "$src" = "$line" ] || [ -z "$tgt" ]; then
+        devno="${line%% *}"
+        rest="${line#* }"
+        src="${rest%% *}"
+        tgt="${rest#* }"
+        if [ "$devno" = "$line" ] || ! valid_devno "$devno" ||
+           [ -z "$src" ] || [ "$src" = "$rest" ] || [ -z "$tgt" ]; then
             err "unparseable findmnt output"
             return 0
         fi
-        src=$(mount_source "$src")
+        raw=$(mount_source "$src")
+        case "$raw" in
+            /dev/*)
+                if ! src=$(canon_dev "$raw"); then
+                    err "cannot resolve the mounted device $raw (mounted at $tgt)"
+                    return 0
+                fi
+                ;;
+            *) src="$raw" ;;
+        esac
         MOUNTS="${MOUNTS:+$MOUNTS
-}$src $tgt"
+}$devno $src $tgt"
         case "$tgt" in
-            /) ROOT_SRC="$src" ;;
-            /run/archiso/bootmnt) BOOT_SRC="$src" ;;
+            /) ROOT_SRC="$src" ROOT_DEVNO="$devno" ;;
+            /run/archiso/bootmnt) BOOT_SRC="$src" BOOT_DEVNO="$devno" ;;
         esac
     done <<FINDMNT
 $out
@@ -233,24 +291,14 @@ kv() {
 }
 
 resolve_disk() {
-    local link="$SYSROOT$DISK" target dir
-    if [ ! -L "$link" ]; then
+    if [ ! -L "$SYSROOT$DISK" ]; then
         err "disk identifier not found: $DISK"
         return 1
     fi
-    target=$(readlink "$link")
-    case "$target" in
-        /*) DEV="$target" ;;
-        *)
-            dir=$(cd -P "$(dirname "$link")/$(dirname "$target")" 2>/dev/null && pwd -P) || {
-                err "cannot resolve $DISK"
-                return 1
-            }
-            local root
-            root=$( [ -n "$SYSROOT" ] && cd -P "$SYSROOT" && pwd -P || printf '')
-            DEV="${dir#"$root"}/$(basename "$target")"
-            ;;
-    esac
+    if ! DEV=$(canon_dev "$DISK"); then
+        err "cannot resolve $DISK"
+        return 1
+    fi
     if ! matches "$DEV" '^/dev/[a-z]+[a-z0-9]*$'; then
         err "$DISK resolves to an unexpected device: $DEV"
         return 1
@@ -263,7 +311,7 @@ validate_disk() {
     # answer is an error, never "no risk found".
     PARTS=()
     resolve_disk || return 0
-    local info type size serial ro rm line name ptype mnt fstype src swaps tree first=1
+    local info type size serial ro rm line name ptype mnt fstype devno src swaps swap swaps_canon="" tree where nodes="" first=1
     info=$(lsblk -bdnP -o NAME,TYPE,SIZE,SERIAL,RO,RM,MODEL "$DEV" 2>/dev/null) || {
         err "lsblk cannot read $DEV"
         return 0
@@ -295,7 +343,7 @@ validate_disk() {
 
     # Children: partitions and anything stacked on them. The first line
     # must be the disk itself; an unreadable tree is an error.
-    if ! tree=$(lsblk -nP -p -o NAME,TYPE,MOUNTPOINT,FSTYPE "$DEV" 2>/dev/null); then
+    if ! tree=$(lsblk -nP -p -o NAME,TYPE,MOUNTPOINT,FSTYPE,MAJ:MIN "$DEV" 2>/dev/null); then
         err "lsblk cannot list partitions and holders of $DEV"
         return 0
     fi
@@ -305,7 +353,10 @@ validate_disk() {
         ptype=$(kv TYPE "$line")
         mnt=$(kv MOUNTPOINT "$line")
         fstype=$(kv FSTYPE "$line")
-        if [ -z "$name" ] || [ -z "$ptype" ]; then
+        # lsblk -P names the column MAJ:MIN (MAJ_MIN with --shell).
+        devno=$(kv 'MAJ[:_]MIN' "$line")
+        if [ -z "$name" ] || [ -z "$ptype" ] || ! valid_devno "$devno" ||
+           [ "${devno%%:*}" -eq 0 ]; then
             err "unparseable lsblk output for $DEV"
             return 0
         fi
@@ -317,6 +368,8 @@ validate_disk() {
             fi
         fi
         [ "$name" = "$DEV" ] || PARTS+=("$name")
+        nodes="${nodes:+$nodes
+}$name $devno"
         case "$ptype" in
             disk|part) ;;
             *) err "$name is of type '$ptype' (LVM/RAID/crypt/multipath/device-mapper are not supported)" ;;
@@ -334,27 +387,46 @@ LSBLK
         return 0
     fi
 
-    # Double-check mounts, swap and boot medium independently of lsblk.
+    # Double-check mounts, swap and boot medium independently of lsblk. Each
+    # node of the disk is compared by kernel name (mount sources and swap
+    # paths with /dev aliases resolved) and by major:minor number.
     if [ ! -r "$SYSROOT/proc/swaps" ] ||
        ! swaps=$(awk 'NR == 1 { if ($1 != "Filename") bad = 1; next } { print $1 } END { if (NR == 0 || bad) exit 1 }' "$SYSROOT/proc/swaps" 2>/dev/null); then
         err "cannot read /proc/swaps: active swap unknown"
         swaps=""
     fi
-    for src in "$DEV" ${PARTS[@]+"${PARTS[@]}"}; do
-        if [ "$MOUNTS_OK" -eq 1 ] &&
-           printf '%s\n' "$MOUNTS" | awk -v s="$src" '$1 == s { found = 1 } END { exit !found }'; then
-            err "$src is mounted"
+    while IFS= read -r swap; do
+        case "$swap" in
+            /dev/*)
+                if ! swap=$(canon_dev "$swap"); then
+                    err "cannot resolve the swap device $swap"
+                    continue
+                fi
+                ;;
+        esac
+        swaps_canon="${swaps_canon:+$swaps_canon
+}$swap"
+    done <<SWAPS
+$swaps
+SWAPS
+    while read -r src devno; do
+        [ -n "$src" ] || continue
+        if [ "$MOUNTS_OK" -eq 1 ]; then
+            where=$(printf '%s\n' "$MOUNTS" | awk -v s="$src" -v d="$devno" '$2 == s || $1 == d { print $3 }' | tr '\n' ' ' | sed 's/ $//')
+            [ -z "$where" ] || err "$src is mounted at $where (device $devno)"
         fi
-        if printf '%s\n' "$swaps" | grep -Fxq -- "$src"; then
+        if [ -n "$swaps_canon" ] && printf '%s\n' "$swaps_canon" | grep -Fxq -- "$src"; then
             err "$src is active swap"
         fi
-        if [ -n "$BOOT_SRC" ] && [ "$BOOT_SRC" = "$src" ]; then
+        if { [ -n "$BOOT_SRC" ] && [ "$BOOT_SRC" = "$src" ]; } || [ "$BOOT_DEVNO" = "$devno" ]; then
             err "$src is the live boot medium"
         fi
-        if [ "$ROOT_SRC" = "$src" ]; then
+        if [ "$ROOT_SRC" = "$src" ] || [ "$ROOT_DEVNO" = "$devno" ]; then
             err "$src holds the running root filesystem"
         fi
-    done
+    done <<NODES
+$nodes
+NODES
 }
 
 validate_target() {
@@ -372,7 +444,7 @@ validate_target() {
     fi
     if [ "$MOUNTS_OK" -eq 1 ]; then
         local busy
-        busy=$(printf '%s\n' "$MOUNTS" | awk '$2 == "/mnt" || index($2, "/mnt/") == 1 { print $2 }')
+        busy=$(printf '%s\n' "$MOUNTS" | awk '$3 == "/mnt" || index($3, "/mnt/") == 1 { print $3 }')
         if [ -n "$busy" ]; then
             err "something is mounted at /mnt or below: $(printf '%s' "$busy" | tr '\n' ' ')"
         fi
