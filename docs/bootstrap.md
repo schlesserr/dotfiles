@@ -109,19 +109,21 @@ Legenda: **N** = executado nativamente; **M** = mocks/fixtures; **CI** = GitHub 
 |---|---|---|---|
 | Sintaxe `bash -n` | N | CI | `tests/test_static.sh` |
 | ShellCheck | CI (não instalado no host) | — | job `shellcheck` |
-| Compatibilidade Bash 3.2 | M (análise estática) | CI (`/bin/bash` 3.2, macOS ARM64) | `tests/test_static.sh`; job `macos` |
+| Compatibilidade Bash 3.2 | M (análise estática) | CI + N (`/bin/bash tests/run.sh`, `99a4c97`) | `tests/test_static.sh`; job `macos` |
 | Manifestos | N (`--check-available` no banco local) | M (API pública Homebrew) | `tests/test_manifests.sh` |
-| Doctor | N (strace: 0 escritas) + M | M | `tests/test_doctor.sh` |
-| Bootstrap dry-run | N (strace: 0 escritas) + M | M | `tests/test_bootstrap.sh` |
+| Doctor | N (strace: 0 escritas) + M + V | M + N (`99a4c97`) | `tests/test_doctor.sh` |
+| Bootstrap dry-run | N (strace: 0 escritas) + M + V | M + N (`99a4c97`) | `tests/test_bootstrap.sh` |
 | Bootstrap apply | M (sandbox) | M (sandbox) | idem; apply real pendente |
-| Stow | M (Stow real em HOME temporário) + V (15 links) | M (simulando Darwin) + CI | `tests/test_stow.sh` |
-| Vim (inicialização real, com e sem plugins) | N (Vim real em HOME temporário) | CI se o Vim do sistema suportar `vim9script` | `tests/test_vim.sh` |
-| Instalador | N (recusa do disco real, só leitura) + M + V (`eb27391`) | n/a | `tests/test_install_arch.sh`; repetir na VM após a mudança de `MAJ:MIN` |
+| Stow | M (Stow real em HOME temporário) + V (15 links; não rastreado e nome ambíguo recusados) | M (simulando Darwin) + CI + N (conflitos no worktree detectados) | `tests/test_stow.sh` |
+| Vim (inicialização real, com e sem plugins) | N (Vim real em HOME temporário) + V (sem vim-plug, `ARCHLAB001`) | CI + N (suíte nativa) | `tests/test_vim.sh` |
+| Instalador | N (recusa do disco real, só leitura) + M + V (`eb27391`, `99a4c97`) | n/a | `tests/test_install_arch.sh`; LUKS e swap ativa ainda **P** em VM; critérios em `docs/install-arch.md#liberar-o-apply` |
 | Segredos | N (`gitleaks`, padrões) | — | `tests/test_static.sh` |
 
-### Validação nativa pendente no macOS
+### Validação nativa no macOS
 
-Execute no Mac, a partir de um checkout da branch **fora** de `~/.dotfiles` (por exemplo um worktree), nada aqui altera o sistema:
+Executada em `99a4c97` (registro em `docs/validation.md`, rodada 4): suíte completa com `/bin/bash` 3.2 aprovada; doctor 41 OK, 7 WARN, 1 FAIL (13 conflitos do Stow, esperados no worktree isolado), 2 SKIP; bootstrap sem pacotes pendentes e apply bloqueado. **Não relatados**, ainda pendentes: `scripts/validate-manifests.sh` nativo e as consultas `brew info`/`brew tap` abaixo.
+
+Roteiro, no Mac, a partir de um checkout da branch **fora** de `~/.dotfiles` (por exemplo um worktree), nada aqui altera o sistema:
 
 ```sh
 /bin/bash --version                      # confirmar 3.2.x

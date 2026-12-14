@@ -84,7 +84,12 @@ Gravações de arquivo no modo apply só são permitidas sob `/mnt` (verificado 
 
 ## Validação em VM descartável
 
-Rodada 1 executada pelo usuário sobre o commit `eb27391` (QEMU/KVM x86_64, UEFI, QCOW2 32 GiB, serial `ARCHLAB001`), com a instalação efetiva feita apenas numa cópia temporária com `DESTRUCTIVE_PATH_VALIDATED=1`: resultados em `docs/validation.md`. A identificação de dispositivos montados mudou depois dela (`MAJ:MIN` e aliases resolvidos): repita os testes negativos — inclusive um disco montado por `/dev/disk/by-uuid/…` — antes de liberar o apply.
+Executada pelo usuário em duas rodadas, sempre com a instalação efetiva feita apenas numa cópia temporária do instalador com `DESTRUCTIVE_PATH_VALIDATED=1` (resultados em `docs/validation.md`):
+
+- rodada 1, commit `eb27391`, VM `ARCHLAB001` (QEMU/KVM x86_64, UEFI, QCOW2 32 GiB);
+- rodada 4, commit `99a4c97`, VM `ARCHLAB002` (x86_64, UEFI 64 bits, ISO live real): plano válido; alias quebrado, serial incorreto, `/dev/vda`, DVD-ROM e `/mnt` não vazio recusados; disco montado por UUID identificado pelo caminho resolvido e por `MAJ:MIN`; instalação completa, boot, rede e sistema aprovados.
+
+Ainda não executados em VM: disco-alvo com LUKS e swap ativa no disco-alvo (cobertos só por fixtures).
 
 Somente numa VM x86_64 descartável, com disco virtual vazio, sem dados do usuário, **nunca no host**. Exemplo com QEMU/OVMF (num host x86_64; emulação em Apple Silicon deve ser identificada como emulação):
 
@@ -106,7 +111,42 @@ O `serial=` dá ao disco virtual um `/dev/disk/by-id/nvme-…_VMTEST001`. Roteir
 
 ## Liberar o apply
 
-Somente depois do roteiro acima ter sucesso: um commit dedicado que muda `readonly DESTRUCTIVE_PATH_VALIDATED=0` para `1`, com o registro da VM (versão da ISO, data, resultados) no corpo do commit, revisado em PR. Os testes continuam provando que a sandbox de testes nunca libera o apply.
+A liberação é uma decisão do usuário, feita por um commit dedicado revisado em PR. Nada a automatiza.
+
+### Critérios
+
+| # | Critério | Estado (14/12/2026) |
+|---|---|---|
+| 1 | Suíte completa e CI (Arch, macOS Bash 3.2, ShellCheck) verdes no commit validado | atendido: run `49217300531` em `99a4c97` |
+| 2 | Auditoria independente sem bloqueador aberto | atendido: quarta auditoria |
+| 3 | Instalação completa numa VM x86_64 UEFI descartável, a partir de ISO live real, com o **mesmo** código do instalador, alterando só a trava numa cópia temporária | atendido: `ARCHLAB002`, `99a4c97` |
+| 4 | Sistema instalado: boot pelo GRUB, montagens por UUID, rede (DHCP, gateway, DNS), drop-in `--any`, `pacman -Dk`, usuário em `wheel` com `sudo`, root bloqueado, nenhum serviço com falha | atendido: `ARCHLAB002` |
+| 5 | Recusas em VM: serial incorreto, caminho fora de `/dev/disk/by-id`, mídia de instalação, `/mnt` ocupado, alias quebrado, disco montado por alias, trava em `0` | atendido: `ARCHLAB001` e `ARCHLAB002` |
+| 6 | Recusas em VM: disco-alvo com LUKS; swap ativa no disco-alvo | **pendente** (só fixtures). Basta `plan` no live ISO, sem instalar |
+| 7 | Registro da VM: versão da ISO, data, resultados | **pendente**: versão da ISO e data não registradas |
+| 8 | Nenhuma mudança no código validado entre `99a4c97` e a liberação, exceto a trava | verificável no commit de liberação (abaixo) |
+
+O comportamento de rede em instalações só Wi-Fi ou mistas não foi validado; não bloqueia a liberação, mas é um risco residual (`docs/validation.md`).
+
+### Commit de liberação
+
+Arquivos lidos pelo instalador e blobs validados em `99a4c97`:
+
+| Arquivo | Blob |
+|---|---|
+| `scripts/install-arch.sh` | `505424b4640b6524de4c10306cfda8aeecc74181` (antes da troca da trava) |
+| `scripts/lib/common.sh` | `1621dd0d8eaeb9f05552807082f4b40a4b9d3e97` |
+| `packages/arch/install-base.txt` | `25e3f6d9e5e66db7304f8b66c4ed8d678de653be` |
+| `packages/arch/essential.txt` | `648c9e00f8e854257a6fb70223ca4b73764f23e8` |
+| `packages/arch/hardware-intel.txt` | `4b6e4e515f8f1c9d4c1dbd183091945dec2ee1d8` |
+
+O commit de liberação:
+
+1. muda apenas `readonly DESTRUCTIVE_PATH_VALIDATED=0` para `1` em `scripts/install-arch.sh`;
+2. atualiza a asserção `gate constant is 0` em `tests/test_install_arch.sh`. Ela falha de propósito com a trava em `1`. Os demais testes continuam provando que a sandbox nunca executa o apply (`SYSROOT` definido mantém o bloqueio);
+3. traz no corpo o registro da VM (ISO, data, resultados) e a referência a `docs/validation.md`.
+
+Conferência antes do commit: `git diff 99a4c97 -- scripts/install-arch.sh scripts/lib/common.sh packages/arch/install-base.txt packages/arch/essential.txt packages/arch/hardware-intel.txt` deve mostrar só a linha da trava. Qualquer outra diferença invalida os critérios 3 a 6 e exige nova validação em VM.
 
 ## Recuperação de falha parcial
 

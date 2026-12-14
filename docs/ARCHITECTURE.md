@@ -182,4 +182,4 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 
 ## 11. Critérios de aceitação
 
-Ver matriz em `docs/bootstrap.md#matriz-de-validação`. Resumo: `bash -n` em todos os scripts; validador de manifestos limpo; doctor sem escrita (snapshot + chamadas proibidas registradas pelos mocks); bootstrap dry-run sem efeito; Stow em HOME temporário nos dois perfis, com conflitos e idempotência; instalador recusa todos os cenários negativos e nunca chama operações destrutivas; `git diff --check` limpo; `main` intacta.
+Ver matriz em `docs/bootstrap.md#matriz-de-validação`. Resumo: `bash -n` em todos os scripts; validador de manifestos limpo; doctor sem escrita (snapshot + chamadas proibidas registradas pelos mocks); bootstrap dry-run sem efeito; Stow em HOME temporário nos dois perfis, com conflitos e idempotência; instalador recusa todos os cenários negativos e nunca chama operações destrutivas; `git diff --check` limpo; `main` intacta. Liberação do caminho destrutivo do instalador: critérios e estado em `docs/install-arch.md#liberar-o-apply`; registro das validações em `docs/validation.md`.

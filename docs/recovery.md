@@ -49,12 +49,16 @@ Depois do merge do PR, um passo por vez:
 
 ## `systemd-networkd-wait-online` (Arch)
 
-Situação conhecida: Ethernet `enp0s31f6` sem carrier e `RequiredForOnline=yes`; Wi-Fi roteável; Tailscale funcional. O drop-in criado manualmente `/etc/systemd/network/20-ethernet.network.d/10-optional.conf` (`[Link]` / `RequiredForOnline=no`) ainda **não foi testado após reboot**. O doctor trata a falha como WARN.
+Situação conhecida: Ethernet `enp0s31f6` sem carrier; Wi-Fi roteável; Tailscale funcional. O wait-online original falhava após o timeout de 120 s. O doctor trata a falha como WARN.
+
+Estado em 14/12/2026 (alteração manual do usuário, fora do repositório; registro em `docs/validation.md`, rodada 4): `systemd-networkd-wait-online --any --timeout=10` retornou 0; um override do serviço com `ExecStart` usando `--any` foi instalado; o serviço, iniciado isoladamente, ficou `active (exited)` com `status=0/SUCCESS`, sem serviços com falha e com a conexão remota preservada. O comportamento **após reboot físico não foi validado**. O estado do drop-in anterior `/etc/systemd/network/20-ethernet.network.d/10-optional.conf` (`RequiredForOnline=no`) não foi relatado: com o override `--any` ele deixa de ser necessário.
 
 Validação (usuário, no próximo reboot, somente leitura):
 
 ```sh
+systemctl cat systemd-networkd-wait-online.service --no-pager    # override --any efetivo
 systemctl status systemd-networkd-wait-online.service --no-pager
+systemctl --failed --no-pager
 networkctl status enp0s31f6 --no-pager | grep -iE 'state|required'
 networkctl list --no-pager
 ```

@@ -4,6 +4,9 @@ Este documento registra o que foi validado, **como** e **por quem**, separando:
 
 - **Automatizado** — suíte `tests/run.sh` (sandbox com `HOME` temporário e mocks) e CI do GitHub Actions; reproduzível por qualquer pessoa.
 - **Manual** — execução real feita por uma pessoa, em máquina física ou VM; registrada aqui conforme relatada, não reproduzida pela suíte.
+- **Pendente** — ainda não executado. Um cenário só aparece como validado se foi efetivamente executado; o que não foi relatado continua pendente.
+
+Estado consolidado: [Pendências consolidadas](#pendências-consolidadas) e critérios de liberação do instalador em `docs/install-arch.md#liberar-o-apply`.
 
 Nada aqui libera o caminho destrutivo do instalador: `DESTRUCTIVE_PATH_VALIDATED` continua `0` no repositório (ver `docs/install-arch.md#liberar-o-apply`).
 
@@ -109,14 +112,112 @@ Dois casos de borda relatados; ambos **confirmados** por reprodução antes da c
 | Citação do `git ls-files` | `dot_untracked_files` com arquivo rastreado `.a"b` | o nome literal `".a\"b"` (inexistente) passava como rastreado; `.a"b` aparecia como não rastreado. Não explorável ponta a ponta (o `.stowrc` exclui nomes sem ponto inicial) | consulta exata por arquivo, saída separada por NUL | idem |
 | Alias quebrado em `canon_dev` | fixtures do instalador | `plan` válido (rc 0) com montagem btrfs por alias quebrado, cadeia terminando em link quebrado, alias para diretório, swap, mídia de boot e `--disk` | alias deve terminar num dispositivo de bloco existente sob `/dev` | `fix(install-arch): refuse /dev aliases…` |
 
-Prova de regressão: os novos testes falham com o código anterior (`test_stow.sh`: 57 falhas; `test_install_arch.sh`: 14) e passam com a correção. Suíte completa local ao final da rodada (Arch Linux, Bash 5, Vim 9.2, GNU Stow 2.4.1 real): **1056 verificações, 0 falhas** (bootstrap 123, doctor 137, harness 77, install_arch 263, manifests 75, static 60, stow 233, vim 88). O CI desta rodada ainda não foi executado (depende do push).
+Prova de regressão: os novos testes falham com o código anterior (`test_stow.sh`: 57 falhas; `test_install_arch.sh`: 14) e passam com a correção. Suíte completa local ao final da rodada (Arch Linux, Bash 5, Vim 9.2, GNU Stow 2.4.1 real): **1056 verificações, 0 falhas** (bootstrap 123, doctor 137, harness 77, install_arch 263, manifests 75, static 60, stow 233, vim 88). CI desta rodada: ver rodada 4 (run `49217300531`).
 
-### Pendências desta rodada
+### Pendências da rodada 3
 
-| Pendência | Tipo |
+Todas tratadas na rodada 4, exceto as listadas em [Pendências consolidadas](#pendências-consolidadas).
+
+## Rodada 4 — validação final do commit `99a4c97` (relatada em 14/12/2026)
+
+Commit validado: `99a4c97` (o código de `scripts/`, `.vim/`, `.vimrc` e `packages/` é o mesmo de `42eb251`; `99a4c97` só altera documentação). Resultados relatados pelo usuário; nenhum deles foi reproduzido por esta documentação.
+
+### Automatizado
+
+| Verificação | Resultado |
 |---|---|
-| Repetir na VM a V01: Vim sem vim-plug, via zsh (`VIMINIT`) e via `~/.vimrc` | manual |
-| Repetir na VM os testes negativos do instalador com a nova identificação por `MAJ:MIN` (o código validado na rodada 1 mudou), incluindo um disco montado por alias (`/dev/disk/by-uuid/…`) | manual |
-| `systemd-networkd-wait-online --any` observado no boot sem acionamento manual; máquinas só Wi-Fi e mistas | manual |
-| Validação nativa no Mac (`docs/bootstrap.md#validação-nativa-pendente-no-macos`) | manual |
-| Liberação do apply: commit dedicado, só após a repetição acima | decisão do usuário |
+| CI run `49217300531` — Arch Linux (contêiner, usuário sem privilégios, `DOTFILES_TEST_REQUIRE_VIM=1`) | aprovado |
+| CI run `49217300531` — macOS (`/bin/bash` 3.2, utilitários BSD) | aprovado |
+| CI run `49217300531` — ShellCheck (`-S warning`) | aprovado |
+| Suíte local (Arch, rodada 3) | 1056 verificações, 0 falhas |
+
+### Revisão independente
+
+| Verificação | Resultado |
+|---|---|
+| Quarta auditoria independente do código publicado | nenhum novo bloqueador identificado |
+
+### Manual — VM `ARCHLAB001` (sistema instalado na rodada 1)
+
+| Verificação | Resultado |
+|---|---|
+| Vim modular (`VIMINIT` → `~/.vim/init.vim`) sem vim-plug | inicia sem erros (V01 resolvida) |
+| `.vimrc` legado sem vim-plug | inicia sem erros |
+| Bootstrap com o código atualizado | nenhum pacote pendente |
+| Arquivo não rastreado no repositório | recusado |
+| Nome de arquivo com ` => ` | recusado |
+| Doctor com o nome ambíguo presente | FAIL (esperado) |
+| Doctor após remover o arquivo | 27 OK, 10 WARN, 0 FAIL, 2 SKIP |
+| `systemd-networkd-wait-online --any` | aprovado **automaticamente durante o boot**, com Ethernet virtual |
+
+### Manual — VM `ARCHLAB002` (instalador de `99a4c97` em ISO live real)
+
+Ambiente: x86_64, UEFI 64 bits, ISO live real do Arch Linux. Instalação efetiva feita **somente** numa cópia temporária do instalador, alterando apenas a trava para `1`; o repositório continua com `DESTRUCTIVE_PATH_VALIDATED=0`.
+
+| Verificação | Resultado |
+|---|---|
+| `plan` com disco e serial corretos | plano válido |
+| Recusa: alias quebrado | aprovado |
+| Recusa: serial incorreto | aprovado |
+| Recusa: caminho direto `/dev/vda` (fora de `/dev/disk/by-id`) | aprovado |
+| Recusa: DVD-ROM | aprovado |
+| Recusa: `/mnt` não vazio | aprovado |
+| `apply` com a trava em `0` | bloqueado |
+| Disco montado por UUID | identificado pelo caminho resolvido e pelo `MAJ:MIN` `254:0` |
+| Instalação completa (cópia temporária, trava em `1`) | concluída |
+| Boot pelo GRUB | aprovado |
+| Partições EFI e ext4 montadas por UUID | aprovado |
+| DHCP, gateway, internet e DNS | aprovado |
+| Serviços de rede ativos | 4 |
+| Drop-in `systemd-networkd-wait-online --any` | presente |
+| `pacman -Dk` | sem erros |
+| Usuário `labuser` no grupo `wheel`, `sudo` funcional, senha do root bloqueada | aprovado |
+| `systemctl --failed` | nenhum serviço com falha |
+
+Não registrados nesta rodada: versão da ISO e data da execução (exigidos no commit de liberação).
+
+### Manual — MacBook (validação nativa de `99a4c97`, worktree isolado)
+
+| Verificação | Resultado |
+|---|---|
+| `/bin/bash tests/run.sh` (Bash 3.2, utilitários BSD) | ALL TEST FILES PASSED |
+| Doctor | 41 OK, 7 WARN, 1 FAIL, 2 SKIP |
+| O FAIL do doctor | 13 conflitos do Stow, esperados: o worktree isolado não é o `~/.dotfiles` vinculado |
+| Bootstrap (dry-run) | nenhum pacote pendente |
+| Bootstrap `--apply` | bloqueado pelos conflitos e pelo uso de worktree (esperado) |
+
+### Manual — Arch físico (alteração de sistema feita pelo usuário, fora do repositório)
+
+Situação: Ethernet sem carrier, Wi-Fi roteável, Tailscale funcional. O `systemd-networkd-wait-online` original falhava após o timeout de 120 s.
+
+| Verificação | Resultado |
+|---|---|
+| `systemd-networkd-wait-online --any --timeout=10` executado diretamente | código 0 |
+| Override manual do serviço com `ExecStart` usando `--any` | instalado |
+| Serviço iniciado isoladamente (sem reiniciar o gerenciador de rede) | `active (exited)`, `status=0/SUCCESS` |
+| `systemctl --failed` | nenhum serviço com falha |
+| Conexão remota | preservada |
+| Comportamento **após reboot físico** | **não validado** (pendente) |
+
+### Não validado (nenhuma rodada)
+
+| Cenário | Cobertura existente |
+|---|---|
+| Wait-online no boot de uma máquina física (mista: Ethernet sem carrier + Wi-Fi) | só início manual do serviço, sem reboot |
+| Instalação nova em máquina só Wi-Fi ou mista | nenhuma (as VMs só têm Ethernet virtual) |
+| Instalador: disco-alvo com LUKS, swap ativa no disco-alvo | apenas fixtures (`tests/test_install_arch.sh`); não executado em VM |
+| Instalador: disco com partição montada pelo nome do kernel | fixtures; e o `plan` só-leitura contra o disco do Arch físico (rodada 2), não em VM |
+| Instalador em hardware físico | nenhuma |
+| `bootstrap --apply` real no Mac e no Arch físico a partir do checkout estável | nenhuma (depende do merge) |
+
+## Pendências consolidadas
+
+| Pendência | Tipo | Bloqueia a liberação do instalador? |
+|---|---|---|
+| Testes negativos em VM: disco-alvo com LUKS e swap ativa no disco-alvo | manual | sim, enquanto constarem do roteiro (`docs/install-arch.md`); podem ser executados no live ISO da `ARCHLAB002` só com `plan` |
+| Versão da ISO e data da execução em `ARCHLAB002` | registro | sim (vão no corpo do commit de liberação) |
+| Commit de liberação (trava em `1` e teste correspondente) | decisão do usuário | é a própria liberação |
+| Reboot do Arch físico com o override `--any` | manual | não (é a configuração do host, não do instalador) |
+| Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
+| Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
+| Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual | não |
