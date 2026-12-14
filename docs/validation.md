@@ -8,7 +8,7 @@ Este documento registra o que foi validado, **como** e **por quem**, separando:
 
 Estado consolidado: [Pendências consolidadas](#pendências-consolidadas) e critérios de liberação do instalador em `docs/install-arch.md#liberar-o-apply`.
 
-Nada aqui libera o caminho destrutivo do instalador: `DESTRUCTIVE_PATH_VALIDATED` continua `0` no repositório (ver `docs/install-arch.md#liberar-o-apply`).
+O caminho destrutivo do instalador foi liberado no commit `5573e55` (`DESTRUCTIVE_PATH_VALIDATED=1`), depois das rodadas 1, 4 e 5 e com autorização do usuário (critérios em `docs/install-arch.md#liberar-o-apply`). Até lá a trava ficou em `0` no repositório; as instalações efetivas das VMs usaram cópias temporárias.
 
 ## Rodada 1 — commit `eb27391` (dezembro de 2026)
 
@@ -236,11 +236,25 @@ Em `137746b`, os blobs de `scripts/install-arch.sh`, `scripts/lib/common.sh`, `p
 
 Com isso os oito critérios de `docs/install-arch.md#liberar-o-apply` estão atendidos, e o usuário autorizou a liberação da trava.
 
+### Liberação — commit `5573e55`
+
+| Verificação | Resultado |
+|---|---|
+| Diff funcional contra `99a4c97` (instalador, `common.sh`, três manifestos Arch) | só a linha `readonly DESTRUCTIVE_PATH_VALIDATED=0` → `1` |
+| Suíte completa local (Arch, Bash 5, Vim 9.2, GNU Stow 2.4.1) | **1057 verificações, 0 falhas** (install_arch 264: nova asserção da linha exata da trava) |
+| Mutação: trava sem a condição `SYSROOT` | 3 falhas detectadas; o `apply` ainda recusou (sem terminal interativo) e nenhum comando destrutivo foi chamado |
+| Mutação: `SYSROOT` de teste não exportado | arquivo de teste abortado pelo guarda de `run_inst` |
+| `scripts/validate-manifests.sh` e `--check-available` (banco local, não atualizado) | OK: 150 pacotes Arch, 39 entradas Homebrew |
+| `bash -n` em todos os scripts e testes | limpo |
+| ShellCheck | **não executado localmente** (não instalado no host); roda no CI após o push |
+
 ## Pendências consolidadas
 
 | Pendência | Tipo | Bloqueia a liberação do instalador? |
 |---|---|---|
-| Commit de liberação (trava em `1` e teste correspondente) | autorizado pelo usuário | é a própria liberação |
+| Commit de liberação | feito em `5573e55` | — |
+| Corrigir no script os textos que ainda dizem `BLOCKED` (cabeçalho, `--help`, comentário) | commit só de texto | não; o comportamento já está liberado |
+| Instalador em hardware físico | manual | não; nunca executado fora de VM |
 | Reboot do Arch físico com o override `--any` | manual | não (é a configuração do host, não do instalador) |
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |

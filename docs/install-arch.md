@@ -2,8 +2,11 @@
 
 Substitui o antigo `base.sh` para **instalações novas**. Não serve para manter o sistema existente (use `scripts/bootstrap.sh`).
 
-> **Status: caminho destrutivo BLOQUEADO.** `plan` funciona; `apply` executa todas as verificações e recusa.
-> Não há flag nem variável de ambiente que libere o bloqueio. Liberar exige um commit revisado após validação numa VM x86_64 descartável (ver "Liberar o apply").
+> **Status: caminho destrutivo LIBERADO** no commit `5573e55` (`DESTRUCTIVE_PATH_VALIDATED=1`), após validação em VM x86_64 descartável do código de `99a4c97` (ver "Liberar o apply" e `docs/validation.md`).
+> `apply` executa todas as verificações, revalida tudo imediatamente antes de destruir e exige a confirmação digitada `ERASE <serial>` num terminal interativo, no live ISO, como root. Não há flag nem variável de ambiente que pule essas verificações.
+> Validado somente em VM. Nunca foi executado em hardware físico, nem em instalação nova com rede só Wi-Fi ou mista.
+>
+> Texto desatualizado no próprio script: o cabeçalho, o `--help` (`apply … (BLOCKED: not VM-validated)`) e o comentário antes da confirmação ainda descrevem o caminho como bloqueado. A liberação alterou apenas a constante, para que o código continue idêntico ao validado; corrigir esses textos fica para um commit à parte, só de texto.
 
 ## Requisitos do alvo
 
@@ -76,15 +79,16 @@ A antiga opção `--ethernet-optional` (Ethernet `RequiredForOnline=no`) foi rem
 | Cada manifesto (`install-base`, `essential`, `hardware-intel`) lido e validado separadamente; vazio ou inválido | recusa (1) | recusa (1) |
 | LVM/RAID/LUKS/multipath/dm | recusa (1) | recusa (4) |
 | root | — | recusa (4) |
-| Bloqueio de validação em VM | — | **recusa (4)** |
-| Confirmação digitada `ERASE <serial>` | — | (após desbloqueio) |
-| Revalidação (tabela de montagens, disco e `/mnt`) imediatamente antes de destruir | — | (após desbloqueio) |
+| Trava de validação em VM (`DESTRUCTIVE_PATH_VALIDATED`) | — | liberada em `5573e55`; com `SYSROOT` de teste definido (sandbox da suíte) continua **recusa (4)** |
+| Fora do live ISO ou sem terminal interativo | — | recusa (4) |
+| Confirmação digitada `ERASE <serial>` | — | obrigatória |
+| Revalidação (tabela de montagens, disco e `/mnt`) imediatamente antes de destruir | — | obrigatória |
 
 Gravações de arquivo no modo apply só são permitidas sob `/mnt` (verificado no código).
 
 ## Validação em VM descartável
 
-Executada pelo usuário em duas rodadas, sempre com a instalação efetiva feita apenas numa cópia temporária do instalador com `DESTRUCTIVE_PATH_VALIDATED=1` (resultados em `docs/validation.md`):
+Executada pelo usuário em três rodadas, sempre com a instalação efetiva feita apenas numa cópia temporária do instalador com `DESTRUCTIVE_PATH_VALIDATED=1` (resultados em `docs/validation.md`):
 
 - rodada 1, commit `eb27391`, VM `ARCHLAB001` (QEMU/KVM x86_64, UEFI, QCOW2 32 GiB);
 - rodada 4, commit `99a4c97`, VM `ARCHLAB002` (x86_64, UEFI 64 bits, ISO live real): plano válido; alias quebrado, serial incorreto, `/dev/vda`, DVD-ROM e `/mnt` não vazio recusados; disco montado por UUID identificado pelo caminho resolvido e por `MAJ:MIN`; instalação completa, boot, rede e sistema aprovados;
@@ -92,7 +96,7 @@ Executada pelo usuário em duas rodadas, sempre com a instalação efetiva feita
 
 As três VMs usaram a ISO Arch Linux 2026.12.01; validações em 14/12/2026.
 
-Somente numa VM x86_64 descartável, com disco virtual vazio, sem dados do usuário, **nunca no host**. Exemplo com QEMU/OVMF (num host x86_64; emulação em Apple Silicon deve ser identificada como emulação):
+Roteiro usado na validação e exigido de novo depois de qualquer mudança no código validado. Somente numa VM x86_64 descartável, com disco virtual vazio, sem dados do usuário, **nunca no host**. Exemplo com QEMU/OVMF (num host x86_64; emulação em Apple Silicon deve ser identificada como emulação):
 
 ```sh
 qemu-img create -f qcow2 disposable.qcow2 32G
@@ -112,7 +116,7 @@ O `serial=` dá ao disco virtual um `/dev/disk/by-id/nvme-…_VMTEST001`. Roteir
 
 ## Liberar o apply
 
-A liberação é uma decisão do usuário, feita por um commit dedicado revisado em PR. Nada a automatiza.
+**Liberado** no commit `5573e55`, autorizado pelo usuário em 14/12/2026 depois de atendidos os oito critérios abaixo. A liberação é uma decisão do usuário, feita por um commit dedicado revisado em PR. Nada a automatiza.
 
 ### Critérios
 
@@ -141,13 +145,17 @@ Arquivos lidos pelo instalador e blobs validados em `99a4c97`:
 | `packages/arch/essential.txt` | `648c9e00f8e854257a6fb70223ca4b73764f23e8` |
 | `packages/arch/hardware-intel.txt` | `4b6e4e515f8f1c9d4c1dbd183091945dec2ee1d8` |
 
-O commit de liberação:
+Blob de `scripts/install-arch.sh` depois da liberação (`5573e55`): `b7aa4fadaaa9954bcda032f03408ab40bb884b26`. Os outros quatro arquivos não mudaram.
+
+O commit de liberação (`5573e55`):
 
 1. muda apenas `readonly DESTRUCTIVE_PATH_VALIDATED=0` para `1` em `scripts/install-arch.sh`;
-2. atualiza a asserção `gate constant is 0` em `tests/test_install_arch.sh`. Ela falha de propósito com a trava em `1`. Os demais testes continuam provando que a sandbox nunca executa o apply (`SYSROOT` definido mantém o bloqueio);
+2. atualiza a asserção da constante em `tests/test_install_arch.sh` (agora `gate constant is 1`). Os demais testes continuam provando que a sandbox nunca executa o apply: a linha exata da trava exige `SYSROOT` vazio, e `run_inst` aborta se o `SYSROOT` de teste não estiver dentro da sandbox;
 3. traz no corpo o registro da VM (ISO, data, resultados) e a referência a `docs/validation.md`.
 
 Conferência antes do commit: `git diff 99a4c97 -- scripts/install-arch.sh scripts/lib/common.sh packages/arch/install-base.txt packages/arch/essential.txt packages/arch/hardware-intel.txt` deve mostrar só a linha da trava. Qualquer outra diferença invalida os critérios 3 a 6 e exige nova validação em VM.
+
+Depois da liberação, a mesma regra vale para toda mudança futura: qualquer alteração em `scripts/install-arch.sh` (fora de comentários e textos de ajuda), em `scripts/lib/common.sh` ou nos três manifestos invalida esta validação e exige repetir o roteiro em VM. Se a VM falhar, volte a trava para `0` num commit dedicado.
 
 ## Recuperação de falha parcial
 

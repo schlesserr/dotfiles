@@ -9,7 +9,7 @@ Validação nativa: ver a seção "Matriz de validação" em `docs/bootstrap.md`
 2. Expressar a **intenção** (perfis e manifestos revisados), não a identidade binária: Arch e Homebrew são rolling release.
 3. Ter um diagnóstico **estritamente somente leitura** (`scripts/doctor.sh`).
 4. Ter um bootstrap **idempotente**, em dry-run por padrão (`scripts/bootstrap.sh`).
-5. Substituir o antigo `base.sh` por um instalador Arch **seguro**, cujo caminho destrutivo permanece bloqueado até validação em VM (`scripts/install-arch.sh`).
+5. Substituir o antigo `base.sh` por um instalador Arch **seguro**, cujo caminho destrutivo ficou bloqueado até a validação em VM e foi liberado em `5573e55` (`scripts/install-arch.sh`).
 6. Preservar o comportamento atual (Stow `--no-folding`, `.zshrc` compartilhado, Vim, `rex-yubikey`).
 
 ## 2. Fora de escopo
@@ -143,7 +143,7 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 5. **Retomada**: todas as fases são idempotentes; rodar novamente retoma do ponto de falha. Log de apply em `${XDG_STATE_HOME:-~/.local/state}/dotfiles/`.
 
 ### install-arch.sh
-`plan` (padrão) → validação do ambiente live, arquitetura, UEFI, disco por `/dev/disk/by-id`, serial confirmado, sem montagens/swap/boot/LVM/RAID/crypt → plano completo de comandos → `apply` **bloqueado** até validação em VM (constante no código, sem flag de contorno).
+`plan` (padrão) → validação do ambiente live, arquitetura, UEFI, disco por `/dev/disk/by-id`, serial confirmado, sem montagens/swap/boot/LVM/RAID/crypt → plano completo de comandos → `apply` (constante no código, sem flag de contorno; bloqueado até a validação em VM, liberado em `5573e55`), com revalidação imediata e confirmação `ERASE <serial>`.
 
 ## 9. Rollback
 
@@ -162,7 +162,7 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 | D5 | `nodejs` + `npm` do sistema no Arch; `nvm` movido para `extras` | `.zshrc` não inicializa nvm; pyright depende de nodejs |
 | D6 | `xss-lock`, `imagemagick`, `psmisc` explícitos em `desktop` | usados diretamente pelo i3; `xss-lock` está ausente no host |
 | D7 | Casks fora do `homebrew/cask` (AeroSpace via tap oficial `nikitabobko/tap`; VoiceStudio, Rex sem cask verificado) | não inventar identificadores; VoiceStudio/Rex ficam manuais |
-| D8 | Instalador com caminho destrutivo bloqueado | sem VM x86_64 descartável disponível nesta etapa |
+| D8 | Instalador com caminho destrutivo bloqueado até validação em VM; liberado em `5573e55` | sem VM x86_64 descartável disponível na etapa inicial; liberado após as VMs `ARCHLAB001`–`003` e os oito critérios de `docs/install-arch.md` |
 | D9 | `base.sh` permanece no repositório nesta PR, ignorado pelo Stow; retirada em PR separada após rotação | contém 1 linha com padrão de senha (conteúdo não exibido); remover o arquivo não remove do histórico, a ação real é rotação |
 | D10 | Testes em Bash puro com mocks no `PATH` | ShellCheck/bats ausentes no host; não instalar ferramentas sem autorização |
 | D11 | `iwd` em `install-base.txt` (não em `system.txt`) | instalação nova precisa de Wi-Fi no primeiro boot; no host existente já está instalado |

@@ -18,7 +18,7 @@ Prefira o bootstrap a um `stow .` manual: ele aplica as exclusões por plataform
 | `docs/ARCHITECTURE.md` | objetivos, layout, fronteiras de confiança, decisões |
 | `docs/inventory.md` | inventário classificado e divergências |
 | `docs/validation.md` | registro das validações: automatizadas (suíte, CI) e manuais (máquinas físicas, VM) |
-| `docs/install-arch.md` | instalador Arch (caminho destrutivo bloqueado até validação em VM) |
+| `docs/install-arch.md` | instalador Arch (caminho destrutivo liberado após validação em VM; só para disco dedicado no live ISO) |
 | `docs/recovery.md` | rollback, falhas, reconciliação, `base.sh` |
 | `docs/rex-yubikey.md` | encaminhamento de YubiKey via Rex (macOS) |
 
