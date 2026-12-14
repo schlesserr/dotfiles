@@ -129,7 +129,8 @@ STOW_PENDING=""
 STOW_CONFLICTS=""
 STOW_UNEXPECTED=""
 STOW_UNTRACKED=""         # LINK targets Git does not track
-STOW_STATE="unknown"      # clean | pending | conflicts | unsafe | untracked | unverified | invalid | unavailable | skipped
+STOW_AMBIGUOUS=""         # repository paths whose names make Stow's plan ambiguous
+STOW_STATE="unknown"      # clean | pending | conflicts | unsafe | untracked | unverified | ambiguous | invalid | unavailable | skipped
 QUERY_FAILED=0            # a package query failed: state unknown, exit 1
 
 add_manual()   { PLAN_MANUAL+=("$*"); }
@@ -251,6 +252,18 @@ plan_stow() {
     if ! dot_stow_load_options "$REPO"; then
         STOW_STATE="invalid"
         add_blocker "$REPO/.stowrc holds options outside the allowlist (only --no-folding and --ignore='REGEX')"
+        return
+    fi
+    # Stow's plan is read line by line: names with control characters or
+    # " => " could forge or hide operations. Refused before Stow runs.
+    if ! STOW_AMBIGUOUS=$(dot_ambiguous_names "$REPO"); then
+        STOW_STATE="ambiguous"
+        STOW_AMBIGUOUS="(the repository tree could not be scanned)"
+        add_blocker "cannot scan $REPO for file names that make the Stow plan ambiguous"
+        return
+    elif [ -n "$STOW_AMBIGUOUS" ]; then
+        STOW_STATE="ambiguous"
+        add_blocker "file names with control characters or ' => ' in the repository (shown with ? for control characters): rename or remove them"
         return
     fi
     if ! command -v stow >/dev/null 2>&1; then
@@ -412,6 +425,10 @@ print_plan() {
         unverified)
             printf '   UNVERIFIED: the files tracked by Git are unknown (nothing will be linked)\n'
             ;;
+        ambiguous)
+            printf '   AMBIGUOUS: file names Stow cannot report unambiguously (nothing will be linked):\n'
+            printf '%s\n' "$STOW_AMBIGUOUS" | sed 's/^/     ! /'
+            ;;
         invalid)
             printf '   INVALID repository .stowrc (nothing will be linked)\n'
             ;;
@@ -517,10 +534,10 @@ if [ "$skip_stow" -eq 0 ]; then
             printf '%s\n' "$STOW_CONFLICTS" | sed 's/^/  ! /' >&2
             dot_die "$EXIT_REFUSED" "Stow conflicts appeared; nothing was linked"
             ;;
-        untracked|unverified)
-            log "stow: files not tracked by Git, or tracking unknown, at apply time ($STOW_STATE)"
-            printf '%s\n' "$STOW_UNTRACKED" | sed '/^$/d' | sed 's/^/  ! /' >&2
-            dot_die "$EXIT_REFUSED" "Stow would link files Git does not track (or tracking is unknown); nothing was linked"
+        untracked|unverified|ambiguous)
+            log "stow: files not tracked by Git, tracking unknown or ambiguous file names, at apply time ($STOW_STATE)"
+            printf '%s\n' "$STOW_UNTRACKED$STOW_AMBIGUOUS" | sed '/^$/d' | sed 's/^/  ! /' >&2
+            dot_die "$EXIT_REFUSED" "Stow would link files Git does not track, tracking is unknown, or file names are ambiguous; nothing was linked"
             ;;
         unsafe|invalid)
             log "stow: unsafe or invalid Stow configuration at apply time ($STOW_STATE)"

@@ -292,11 +292,74 @@ for f in $LOCAL_FILES; do
     assert_file_absent "$HOME/$f" "hostile GIT_DIR: $f not linked"
 done
 
+# ------------------ ambiguous file names: refused before Stow runs --------
+# Stow reports one line per path ("LINK: target => source"). Reproduced with
+# real Stow before the fix: an untracked ".zshrc => x" was planned as the
+# tracked ".zshrc" and linked; a name with a newline forged a harmless
+# "MKDIR:" line. Every such name now blocks dry-run and apply, with HOME
+# untouched (fresh and already linked), and doctor reports FAIL.
+ESC=$(printf '\033')
+for name in '.zshrc => x' "$(printf '.zshrc => x\nMKDIR: z')" "$(printf '.tab\tname')" "$(printf '.cr\rname')" "$(printf '.esc\033[2Jname')" "$(printf '.del\177name')"; do
+    label=$(printf '%s' "$name" | LC_ALL=C tr '\001-\037\177' '?')
+    for state in fresh linked; do
+        setup; as_arch
+        if [ "$state" = linked ]; then apply_stow; fi
+        # Record every Stow call from here on, then run the real Stow.
+        printf '#!/bin/bash\nprintf "%%s\\n" "stow $*" >> "$MOCK_LOG"\nexec %q "$@"\n' "$(PATH="$T_ORIG_PATH" command -v stow)" > "$T_TMP/bin/stow"
+        chmod 755 "$T_TMP/bin/stow"
+        : > "$MOCK_LOG"
+        printf 'local\n' > "$REPO/$name"
+        snap=$(t_snapshot "$HOME" .dotfiles)
+        out=$(bash "$REPO/scripts/bootstrap.sh" --skip-packages < /dev/null 2>&1); rc=$?
+        assert_eq 4 "$rc" "ambiguous '$label' ($state): dry-run BLOCKED"
+        assert_contains "$out" "AMBIGUOUS: file names Stow cannot report unambiguously" "ambiguous '$label' ($state): reported"
+        assert_contains "$out" "! $label" "ambiguous '$label' ($state): listed with control characters as ?"
+        apply_stow
+        assert_eq 4 "$rc" "ambiguous '$label' ($state): apply refused"
+        assert_not_contains "$out" "$ESC" "ambiguous '$label' ($state): no raw escape sequence printed"
+        assert_eq "$snap" "$(t_snapshot "$HOME" .dotfiles)" "ambiguous '$label' ($state): HOME unchanged (repository excluded)"
+        assert_eq "" "$(grep '^stow ' "$MOCK_LOG" || true)" "ambiguous '$label' ($state): Stow never ran, not even simulated"
+    done
+done
+# Control for the recorder above: with an ordinary untracked name Stow is
+# simulated (and the untracked check refuses), so the log is not vacuous.
+printf '#!/bin/bash\nprintf "%%s\\n" "stow $*" >> "$MOCK_LOG"\nexec %q "$@"\n' "$(PATH="$T_ORIG_PATH" command -v stow)" > "$T_TMP/bin/stow"
+chmod 755 "$T_TMP/bin/stow"
+t_rm "$REPO/$name"
+printf 'local\n' > "$REPO/.ordinary"
+: > "$MOCK_LOG"
+apply_stow
+assert_eq 4 "$rc" "recorder control: ordinary untracked name refused by the untracked check"
+assert_contains "$(grep '^stow ' "$MOCK_LOG" || true)" "stow" "recorder control: Stow calls are recorded"
+
+setup; as_arch
+mkdir -p "$REPO/.config/a => b"
+printf 'local\n' > "$REPO/.config/a => b/c"
+apply_stow
+assert_eq 4 "$rc" "ambiguous directory name: apply refused"
+assert_contains "$out" "! .config/a => b" "ambiguous directory name: listed"
+doc=$(bash "$REPO/scripts/doctor.sh" < /dev/null 2>&1)
+assert_contains "$doc" "[FAIL] File names with control characters or ' => '" "ambiguous names: doctor reports FAIL"
+
+# Tracked check is exact: git ls-files quotes names with '"', '\' or control
+# characters, so a quoted listing must never match a different literal name,
+# and a tracked directory is not a tracked file.
+setup
+. "$T_REPO/scripts/lib/common.sh"
+printf 'x\n' > "$REPO/.q\"uote"
+mkdir -p "$REPO/.dir"; printf 'x\n' > "$REPO/.dir/f"
+(cd "$REPO" && git add -f -- '.q"uote' .dir/f)
+res=$(dot_untracked_files "$REPO" "$(printf '%s\n' '.q"uote' '".q\"uote"' '.dir' '.dir/f' '.zshrc')"); rc=$?
+assert_eq 0 "$rc" "exact tracked check: query succeeds"
+assert_eq "$(printf '%s\n' '".q\"uote"' '.dir')" "$res" "exact tracked check: only the quoted look-alike and the directory are untracked"
+
 . "$T_REPO/scripts/lib/common.sh"
 dot_stow_classify "$(printf 'MKDIR: .config/i3\nLINK: .zshrc => .dotfiles/.zshrc\nWARNING: in simulation mode so not modifying filesystem.\n')"
 assert_eq ".zshrc" "$DOT_STOW_PENDING" "H03 classify: LINK targets"
 assert_eq "" "$DOT_STOW_UNEXPECTED" "H03 classify: LINK/MKDIR are expected"
-for op in "MV: .zshrc -> .dotfiles/.zshrc" "UNLINK: .zshrc" "RMDIR: .config" "something new"; do
+for op in "MV: .zshrc -> .dotfiles/.zshrc" "UNLINK: .zshrc" "RMDIR: .config" "something new" \
+          "LINK: .zshrc => x => .dotfiles/.zshrc => x" "LINK: .zshrc => x" "LINK: .zshrc => .dotfiles/.zshrc.bak" \
+          "MKDIR: z => .dotfiles/.zshrc => x" "z => .dotfiles/x"; do
     dot_stow_classify "$op"
     assert_eq "$op" "$DOT_STOW_UNEXPECTED" "H03 classify: '$op' is unexpected"
 done

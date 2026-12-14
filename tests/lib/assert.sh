@@ -283,11 +283,16 @@ t_repo_git_index() {
 t_snapshot() {
     # Deterministic snapshot of a tree: type, mode, size, mtime, link target,
     # content checksum. Used to prove that nothing was written.
-    local dir="$1"
+    # t_snapshot DIR [SKIP] -> SKIP (relative to DIR) is left out entirely.
+    local dir="$1" skip="${2:-}"
     t_within_sandbox "$dir" || t_abort "snapshot outside sandbox: $dir"
     (
         cd "$dir" || exit 1
-        find . -print | LC_ALL=C sort | while IFS= read -r p; do
+        if [ -n "$skip" ]; then
+            find . -path "./$skip" -prune -o -print
+        else
+            find . -print
+        fi | LC_ALL=C sort | while IFS= read -r p; do
             if [ -L "$p" ]; then
                 printf 'L %s -> %s\n' "$p" "$(readlink "$p")"
             elif [ -d "$p" ]; then

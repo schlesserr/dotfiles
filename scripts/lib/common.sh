@@ -430,6 +430,29 @@ dot_stow_exec() {
     )
 }
 
+dot_ambiguous_names() {
+    # dot_ambiguous_names REPO -> prints every path below REPO (outside .git)
+    # whose name contains a control character (newline, tab, CR, ESC...) or
+    # " => ", the separator of Stow's "LINK: target => source" lines: Stow
+    # reports its plan one line per path, so such a name can split into
+    # lines that look like other operations, or hide a different file behind
+    # a tracked one (".zshrc => x" reads as ".zshrc"). Control characters are
+    # printed as "?". Returns 2 when the tree cannot be scanned.
+    local repo="$1" listed status nl='
+'
+    listed=$(cd "$repo" 2>/dev/null && LC_ALL=C find . -path ./.git -prune -o \
+                 \( -name '*[[:cntrl:]]*' -o -name '* => *' \) -print0 2>/dev/null |
+                 LC_ALL=C tr '\001-\037\177' '?' | LC_ALL=C tr '\000' '\n'
+             printf 'rc=%s' "${PIPESTATUS[0]}")
+    case "$listed" in
+        *"$nl"*) status="${listed##*"$nl"}"; listed="${listed%"$nl"*}" ;;
+        *) status="$listed"; listed="" ;;
+    esac
+    [ "$status" = "rc=0" ] || return 2
+    [ -z "$listed" ] || printf '%s\n' "$listed" | sed 's|^\./||'
+    return 0
+}
+
 dot_untracked_files() {
     # dot_untracked_files REPO FILES -> prints the FILES (one per line,
     # relative to REPO, e.g. Stow LINK targets) that are not in REPO's Git
@@ -438,19 +461,25 @@ dot_untracked_files() {
     # nothing, when the tracked files cannot be listed (git missing, REPO is
     # not the top of a Git work tree, git error): callers refuse to link.
     # Git's environment overrides are dropped so the answer is about REPO.
-    local repo="$1" files="$2" canon top tracked f nl='
+    local repo="$1" files="$2" canon top listed body status f nl='
 '
     command -v git >/dev/null 2>&1 || return 2
     canon=$(cd -P "$repo" 2>/dev/null && pwd -P) || return 2
     top=$(dot_git "$repo" rev-parse --show-toplevel 2>/dev/null) || return 2
     [ -n "$top" ] && [ "$(cd -P "$top" 2>/dev/null && pwd -P)" = "$canon" ] || return 2
-    tracked=$(dot_git "$repo" ls-files --cached --full-name 2>/dev/null) || return 2
+    # One exact query per file: a literal pathspec, NUL-separated output (no
+    # quoting of names with '"', '\' or control characters). Tracked means
+    # the index holds exactly that path, not only paths below it.
     while IFS= read -r f; do
         [ -n "$f" ] || continue
-        case "$nl$tracked$nl" in
-            *"$nl$f$nl"*) ;;
-            *) printf '%s\n' "$f" ;;
+        listed=$(dot_git "$repo" ls-files -z --cached --full-name -- ":(literal)$f" 2>/dev/null | tr '\000' '\n'
+                 printf 'rc=%s' "${PIPESTATUS[0]}")
+        case "$listed" in
+            *"$nl"*) body="${listed%"$nl"*}" status="${listed##*"$nl"}" ;;
+            *) body="" status="$listed" ;;
         esac
+        [ "$status" = "rc=0" ] || return 2
+        [ "$body" = "$f" ] || printf '%s\n' "$f"
     done <<FILES
 $files
 FILES
@@ -473,7 +502,12 @@ dot_stow_classify() {
     #   DOT_STOW_CONFLICTS   conflict descriptions ("  * " lines), sorted
     #   DOT_STOW_UNEXPECTED  every other operation or unknown line (MV from
     #                        --adopt, UNLINK, RMDIR, ...): never acceptable
-    local line item
+    # Strict: a LINK line holds exactly one " => " and its source ends with
+    # "/<target>" (package "." mirrors the target tree); any other line with
+    # " => " is a fragment of a name split across lines. Both are unexpected.
+    # Names that make the plan ambiguous are refused before Stow runs
+    # (dot_ambiguous_names); this is the second line of defence.
+    local line item src
     DOT_STOW_PENDING=""
     DOT_STOW_CONFLICTS=""
     DOT_STOW_UNEXPECTED=""
@@ -481,11 +515,24 @@ dot_stow_classify() {
         case "$line" in
             '')
                 ;;
+            'LINK: '*' => '*' => '*|'MKDIR: '*' => '*)
+                DOT_STOW_UNEXPECTED="${DOT_STOW_UNEXPECTED:+$DOT_STOW_UNEXPECTED
+}$line"
+                ;;
             'LINK: '*' => '*)
                 item="${line#"LINK: "}"
                 item="${item%%" => "*}"
-                DOT_STOW_PENDING="${DOT_STOW_PENDING:+$DOT_STOW_PENDING
+                src="${line#*" => "}"
+                case "$src" in
+                    */"$item")
+                        DOT_STOW_PENDING="${DOT_STOW_PENDING:+$DOT_STOW_PENDING
 }$item"
+                        ;;
+                    *)
+                        DOT_STOW_UNEXPECTED="${DOT_STOW_UNEXPECTED:+$DOT_STOW_UNEXPECTED
+}$line"
+                        ;;
+                esac
                 ;;
             'MKDIR: '*|'WARNING: in simulation mode so not modifying filesystem.'|'All operations aborted.')
                 ;;

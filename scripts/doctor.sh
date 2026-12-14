@@ -313,6 +313,11 @@ $(dot_stow_platform_ignores "$DOT_OS")
 IGN
     if ! dot_stow_load_options "$REPO" 2>/dev/null; then
         dot_report FAIL "$REPO/.stowrc holds options outside the allowlist (only --no-folding and --ignore='REGEX'); bootstrap would refuse"
+    elif ! stow_ambiguous=$(dot_ambiguous_names "$REPO"); then
+        dot_report FAIL "Cannot scan $REPO for file names that make the Stow plan ambiguous; bootstrap would refuse"
+    elif [ -n "$stow_ambiguous" ]; then
+        dot_report FAIL "File names with control characters or ' => ' in the repository (? = control character); bootstrap would refuse:"
+        printf '%s\n' "$stow_ambiguous" | sed 's/^/         - /'
     else
         # Simulation only (-n), isolated from ~/.stowrc and ./.stowrc.
         stow_out=$(dot_stow_exec "$REPO" "$HOME" -n -v ${stow_ignores[@]+"${stow_ignores[@]}"} 2>&1) && stow_rc=0 || stow_rc=$?
