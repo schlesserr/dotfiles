@@ -97,6 +97,20 @@ Somente leitura ou em diretórios temporários; nenhum arquivo do `~/.dotfiles` 
 | Risco de vínculo de arquivos locais | Stow real (`-n`) numa cópia temporária com `.env`, `.netrc`, `.config/<app>/…`, `.local/share/…`, `.vim/autoload/plug.vim`, `.vim/plugged/…` | todos seriam vinculados antes da correção |
 | Arquivos locais no `~/.dotfiles` ativo | `git status --ignored` (somente leitura) | um `.bak` ignorado (já excluído pelo `.stowrc`) e um arquivo sem ponto inicial (excluído); nenhum seria vinculado hoje |
 
+## Rodada 3 — terceira auditoria independente
+
+Dois casos de borda relatados; ambos **confirmados** por reprodução antes da correção.
+
+| Caso | Reprodução | Resultado antes | Correção | Commit |
+|---|---|---|---|---|
+| Nome de arquivo com ` => ` | Stow real, HOME temporário já vinculado, arquivo não rastreado `.zshrc => x` | plano mostrava `.zshrc` (rastreado); `apply` criou o link `~/.zshrc => x` | nomes ambíguos recusados antes do Stow; parser estrito | `fix(bootstrap,doctor): refuse file names…` |
+| Nome com quebra de linha | idem, `.zshrc => x` + quebra de linha + `MKDIR: z` | a segunda linha era descartada como `MKDIR`; link com quebra de linha criado em HOME | idem | idem |
+| Tab, CR, ESC, DEL no nome | idem | recusado como não rastreado, mas o nome ia cru para o terminal (`ESC[2J` limpa a tela) | recusado como ambíguo, exibido com `?` | idem |
+| Citação do `git ls-files` | `dot_untracked_files` com arquivo rastreado `.a"b` | o nome literal `".a\"b"` (inexistente) passava como rastreado; `.a"b` aparecia como não rastreado. Não explorável ponta a ponta (o `.stowrc` exclui nomes sem ponto inicial) | consulta exata por arquivo, saída separada por NUL | idem |
+| Alias quebrado em `canon_dev` | fixtures do instalador | `plan` válido (rc 0) com montagem btrfs por alias quebrado, cadeia terminando em link quebrado, alias para diretório, swap, mídia de boot e `--disk` | alias deve terminar num dispositivo de bloco existente sob `/dev` | `fix(install-arch): refuse /dev aliases…` |
+
+Prova de regressão: os novos testes falham com o código anterior (`test_stow.sh`: 57 falhas; `test_install_arch.sh`: 14) e passam com a correção. Suíte completa local ao final da rodada (Arch Linux, Bash 5, Vim 9.2, GNU Stow 2.4.1 real): **1056 verificações, 0 falhas** (bootstrap 123, doctor 137, harness 77, install_arch 263, manifests 75, static 60, stow 233, vim 88). O CI desta rodada ainda não foi executado (depende do push).
+
 ### Pendências desta rodada
 
 | Pendência | Tipo |

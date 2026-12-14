@@ -69,7 +69,7 @@ A antiga opção `--ethernet-optional` (Ethernet `RequiredForOnline=no`) foi rem
 | UEFI 64-bit | nota | recusa (4) |
 | `/dev/disk/by-id`, disco inteiro, serial confere, ≥ 20 GiB, RW | recusa (1) | recusa (4) |
 | Montado (lsblk **e** findmnt, inclusive subvolumes `dev[/subvol]`), swap, mídia de boot, raiz em uso — cada nó do disco é comparado pelo nome do kernel, pelo alias `/dev` resolvido (`/dev/disk/by-*`, cadeias de symlinks) **e** pelo `MAJ:MIN` | recusa (1) | recusa (4) |
-| Origem de montagem ou de swap em `/dev` cujo symlink não resolve (laço, > 16 saltos, fora de `/dev`); `MAJ:MIN` ausente ou malformado no `findmnt` ou no `lsblk` | recusa (1) | recusa (4) |
+| Alias (`--disk`, origem de montagem, mídia de boot ou swap) que não termina num dispositivo de bloco existente sob `/dev`: link quebrado, cadeia terminando em link quebrado, destino diretório ou fora de `/dev`, laço, > 16 saltos; `MAJ:MIN` ausente ou malformado no `findmnt` ou no `lsblk` | recusa (1) | recusa (4) |
 | Consulta de segurança falhou ou devolveu dados inutilizáveis (`lsblk` do disco ou da árvore, `findmnt`, tabela sem `/`, `/proc/swaps`) | recusa (1) | recusa (4) |
 | ISO live sem `/run/archiso/bootmnt` montado (mídia de boot não identificável, ex.: `copytoram`) | nota | recusa (4) |
 | `/mnt` inexistente, symlink, não vazio, ou com algo montado em `/mnt` ou abaixo | recusa (1) | recusa (4) |
