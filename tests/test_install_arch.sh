@@ -40,6 +40,9 @@ disk_fixture() {
 ARGS="--disk $DISKARG --confirm-serial SN123 --hostname testhost --username tester --timezone America/Sao_Paulo"
 
 run_inst() {
+    # The installer only ever runs against a fixture SYSROOT inside the
+    # sandbox: with it set, apply refuses even with the gate released.
+    t_within_sandbox "${INSTALL_ARCH_TEST_SYSROOT:-}" || t_abort "installer run without a sandbox SYSROOT"
     # shellcheck disable=SC2086
     out=$(bash "$INST" "$@" < /dev/null 2>&1); rc=$?
 }
@@ -201,13 +204,17 @@ no_destructive "apply non-root"
 
 t_fake_cmd id 0
 run_inst apply $ARGS
-assert_eq 4 "$rc" "apply with every check passing is still refused"
+assert_eq 4 "$rc" "apply with every check passing is still refused (test SYSROOT)"
 assert_contains "$out" "destructive path is BLOCKED" "block reason printed"
 assert_contains "$out" "Nothing was changed" "block states no change"
 no_destructive "apply fully valid"
 
 # The block is code, not configuration.
-assert_contains "$(grep -n 'readonly DESTRUCTIVE_PATH_VALIDATED=' "$INST")" "DESTRUCTIVE_PATH_VALIDATED=0" "gate constant is 0"
+# Released after the VM validation recorded in docs/validation.md (rounds
+# 4 and 5, code of 99a4c97). A fixture SYSROOT keeps apply refused, so no
+# test can reach the destructive path.
+assert_contains "$(grep -n 'readonly DESTRUCTIVE_PATH_VALIDATED=' "$INST")" "DESTRUCTIVE_PATH_VALIDATED=1" "gate constant is 1 (released after VM validation)"
+assert_eq 1 "$(grep -cxF 'if [ "$DESTRUCTIVE_PATH_VALIDATED" != "1" ] || [ -n "$SYSROOT" ]; then' "$INST")" "apply check refuses whenever a test SYSROOT is set"
 gates=$(grep -v '^ *#' "$INST" | grep -c 'DESTRUCTIVE_PATH_VALIDATED')
 assert_eq 2 "$gates" "gate used only by its readonly definition and the apply check"
 assert_eq "" "$(grep -nE -- '--noconfirm|curl |wget |/dev/sd[a-z]\b|/dev/nvme[0-9]' "$INST" | grep -v '^ *#' | grep -v 'never /dev/sdX' | grep -v 'raw /dev' || true)" "no --noconfirm, downloads or hard-coded raw devices"

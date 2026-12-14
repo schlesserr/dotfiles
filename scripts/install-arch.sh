@@ -21,7 +21,7 @@ set -euo pipefail
 
 # Flip to 1 ONLY in a reviewed commit that records a successful run in a
 # disposable x86_64 VM (see docs/install-arch.md, "Enabling apply").
-readonly DESTRUCTIVE_PATH_VALIDATED=0
+readonly DESTRUCTIVE_PATH_VALIDATED=1
 
 readonly MIN_DISK_BYTES=$((20 * 1024 * 1024 * 1024))
 readonly ESP_SIZE="+1G"
