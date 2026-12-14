@@ -290,6 +290,10 @@ refuse "devno: running root on a target partition" "/dev/sda2 holds the running 
 setup_live; alias_link by-uuid/swp sda2; printf '/dev/disk/by-uuid/swp partition 8G 0 -2\n' >> "$SR/proc/swaps"
 refuse "alias: swap listed through a /dev/disk alias" "/dev/sda2 is active swap"
 
+setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s swq "$SR/dev/disk/by-uuid/swp"; ln -s swp "$SR/dev/disk/by-uuid/swq"
+printf '/dev/disk/by-uuid/swp partition 8G 0 -2\n' >> "$SR/proc/swaps"
+refuse "alias: unresolvable swap device" "cannot resolve the swap device /dev/disk/by-uuid/swp"
+
 setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s loop2 "$SR/dev/disk/by-uuid/loop1"; ln -s loop1 "$SR/dev/disk/by-uuid/loop2"
 mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:47 /dev/disk/by-uuid/loop1 /data'
 refuse "alias: unresolvable symlink loop" "cannot resolve the mounted device /dev/disk/by-uuid/loop1"

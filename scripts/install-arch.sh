@@ -396,16 +396,17 @@ LSBLK
         swaps=""
     fi
     while IFS= read -r swap; do
+        src="$swap"
         case "$swap" in
             /dev/*)
-                if ! swap=$(canon_dev "$swap"); then
+                if ! src=$(canon_dev "$swap"); then
                     err "cannot resolve the swap device $swap"
                     continue
                 fi
                 ;;
         esac
         swaps_canon="${swaps_canon:+$swaps_canon
-}$swap"
+}$src"
     done <<SWAPS
 $swaps
 SWAPS
