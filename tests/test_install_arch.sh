@@ -298,6 +298,45 @@ setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s loop2 "$SR/dev/disk/by-uuid/l
 mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:47 /dev/disk/by-uuid/loop1 /data'
 refuse "alias: unresolvable symlink loop" "cannot resolve the mounted device /dev/disk/by-uuid/loop1"
 
+# Broken aliases: an alias whose final destination is missing (or is not a
+# device under /dev) is never taken for an unrelated device.
+setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s ../../sdz9 "$SR/dev/disk/by-uuid/gone"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:45 /dev/disk/by-uuid/gone[/@home] /home'
+refuse "broken alias: mount source pointing to a missing node" "cannot resolve the mounted device /dev/disk/by-uuid/gone"
+
+setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s gone2 "$SR/dev/disk/by-uuid/mid"; ln -s ../../nothere "$SR/dev/disk/by-uuid/gone2"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:46 /dev/disk/by-uuid/mid /data'
+refuse "broken alias: chain ending in a dangling link" "cannot resolve the mounted device /dev/disk/by-uuid/mid"
+
+setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s ../../ "$SR/dev/disk/by-uuid/dir"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:47 /dev/disk/by-uuid/dir /data'
+refuse "broken alias: alias pointing to a directory" "cannot resolve the mounted device /dev/disk/by-uuid/dir"
+
+setup_live; mkdir -p "$SR/dev/disk/by-uuid" "$SR/run"; touch "$SR/run/fake"; ln -s /run/fake "$SR/dev/disk/by-uuid/outside"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:48 /dev/disk/by-uuid/outside /data'
+refuse "broken alias: absolute target outside /dev" "cannot resolve the mounted device /dev/disk/by-uuid/outside"
+
+setup_live; mkdir -p "$SR/dev/disk/by-uuid"; ln -s ../../sdz9 "$SR/dev/disk/by-uuid/swapgone"
+printf '/dev/disk/by-uuid/swapgone partition 8G 0 -2\n' >> "$SR/proc/swaps"
+refuse "broken alias: swap entry" "cannot resolve the swap device /dev/disk/by-uuid/swapgone"
+
+setup_live; mkdir -p "$SR/dev/disk/by-label"; ln -s ../../sr9 "$SR/dev/disk/by-label/ARCH_GONE"
+mounts '0:20 airootfs /' '0:50 /dev/disk/by-label/ARCH_GONE /run/archiso/bootmnt'
+refuse "broken alias: live boot medium" "cannot resolve the mounted device /dev/disk/by-label/ARCH_GONE"
+
+# --disk alias to a missing node: refused before lsblk is even asked, even
+# if lsblk would answer for that name.
+setup_live; t_rm "$SR/dev/disk/by-id/$ID"; ln -s ../../sdz "$SR/dev/disk/by-id/$ID"
+sed 's/"sda"/"sdz"/' "$MOCK_FIX/lsblk/sda.disk" > "$MOCK_FIX/lsblk/sdz.disk"
+sed 's|/dev/sda|/dev/sdz|g' "$MOCK_FIX/lsblk/sda.tree" > "$MOCK_FIX/lsblk/sdz.tree"
+refuse "broken alias: --disk pointing to a missing node" "cannot resolve $DISKARG to an existing block device"
+
+# Valid chains still resolve: relative and absolute hops, several levels.
+setup_live; mkdir -p "$SR/dev/disk/by-uuid" "$SR/dev/disk/by-path"; touch "$SR/dev/sda2"
+ln -s ../by-path/p2 "$SR/dev/disk/by-uuid/hop1"; ln -s /dev/disk/by-path/p2b "$SR/dev/disk/by-path/p2"; ln -s ../../sda2 "$SR/dev/disk/by-path/p2b"
+mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '0:49 /dev/disk/by-uuid/hop1 /data'
+refuse "valid chain (relative, absolute, relative) resolves to the target" "/dev/sda2 is mounted at /data"
+
 setup_live; mounts '0:20 airootfs /' '8:17 /dev/sdb1 /run/archiso/bootmnt' '8:x /dev/sdc1 /data'
 refuse "findmnt MAJ:MIN malformed" "unparseable findmnt output"
 

@@ -178,8 +178,11 @@ valid_devno() {
 canon_dev() {
     # canon_dev PATH -> PATH with every symlink hop resolved (inside SYSROOT
     # for the tests), e.g. /dev/disk/by-uuid/X -> /dev/sda2. A path that is
-    # not a symlink is printed unchanged. 1 when a hop cannot be resolved,
-    # leaves SYSROOT or the chain is longer than 16 links.
+    # not a symlink is printed unchanged (e.g. /dev/root, compared by device
+    # number instead). 1 when a hop cannot be resolved, leaves SYSROOT, the
+    # chain is longer than 16 links, or an alias does not end at an existing
+    # block device under /dev: a broken alias is never taken for another,
+    # unrelated device. (Test SYSROOT: regular files stand in for devices.)
     local p="$1" hops=0 target dir root=""
     if [ -n "$SYSROOT" ]; then
         root=$(cd -P "$SYSROOT" 2>/dev/null && pwd -P) || return 1
@@ -201,6 +204,17 @@ canon_dev() {
                 ;;
         esac
     done
+    if [ "$hops" -gt 0 ]; then
+        case "$p" in
+            /dev/?*) ;;
+            *) return 1 ;;
+        esac
+        if [ -n "$SYSROOT" ]; then
+            [ -b "$SYSROOT$p" ] || [ -f "$SYSROOT$p" ] || return 1
+        else
+            [ -b "$p" ] || return 1
+        fi
+    fi
     printf '%s\n' "$p"
 }
 
@@ -234,7 +248,7 @@ read_mounts() {
         case "$raw" in
             /dev/*)
                 if ! src=$(canon_dev "$raw"); then
-                    err "cannot resolve the mounted device $raw (mounted at $tgt)"
+                    err "cannot resolve the mounted device $raw to an existing block device (mounted at $tgt)"
                     return 0
                 fi
                 ;;
@@ -296,7 +310,7 @@ resolve_disk() {
         return 1
     fi
     if ! DEV=$(canon_dev "$DISK"); then
-        err "cannot resolve $DISK"
+        err "cannot resolve $DISK to an existing block device"
         return 1
     fi
     if ! matches "$DEV" '^/dev/[a-z]+[a-z0-9]*$'; then
@@ -400,7 +414,7 @@ LSBLK
         case "$swap" in
             /dev/*)
                 if ! src=$(canon_dev "$swap"); then
-                    err "cannot resolve the swap device $swap"
+                    err "cannot resolve the swap device $swap to an existing block device"
                     continue
                 fi
                 ;;
