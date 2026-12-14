@@ -246,14 +246,44 @@ Com isso os oito critérios de `docs/install-arch.md#liberar-o-apply` estão ate
 | Mutação: `SYSROOT` de teste não exportado | arquivo de teste abortado pelo guarda de `run_inst` |
 | `scripts/validate-manifests.sh` e `--check-available` (banco local, não atualizado) | OK: 150 pacotes Arch, 39 entradas Homebrew |
 | `bash -n` em todos os scripts e testes | limpo |
-| ShellCheck | **não executado localmente** (não instalado no host); roda no CI após o push |
+| ShellCheck | não executado localmente (não instalado no host); aprovado no CI run `49382565736` |
+
+### Automatizado — CI do commit `2abec99` (liberação publicada)
+
+| Job (run `49382565736`) | Resultado |
+|---|---|
+| Arch Linux (contêiner, usuário sem privilégios) | 1057 verificações, 0 falhas |
+| macOS (`/bin/bash` 3.2, utilitários BSD) | 1057 verificações, 0 falhas |
+| ShellCheck (`-S warning`) | aprovado |
+
+### Revisão independente
+
+| Verificação | Resultado |
+|---|---|
+| Quinta auditoria independente do commit `2abec99` | aprovada |
+
+## Rodada 6 — correção dos textos do instalador (exclusivamente textual)
+
+Autorizada pelo usuário após a quinta auditoria. Altera apenas o cabeçalho e os comentários de `scripts/install-arch.sh` e o texto do `--help`, que ainda descreviam o caminho destrutivo como bloqueado. O `--help` agora marca `apply` como destrutivo e explica a confirmação interativa. A mensagem de recusa efetiva, a condição da trava (incluindo `SYSROOT`) e os códigos de saída não mudaram. Classificação e método: `docs/install-arch.md#alterações-após-a-liberação`.
+
+| Verificação | Resultado |
+|---|---|
+| Script sem comentários e sem o corpo do `--help`: `2abec99` × nova versão | idêntico |
+| Mesmo método: `99a4c97` × nova versão | só a linha da trava (0 → 1) |
+| Linhas não comentadas alteradas (`git diff -U0`) | todas dentro do heredoc `HELP` |
+| Linhas iniciadas por `#` em outros heredocs (`FINDMNT`, `LSBLK`, `SWAPS`, `NODES`) | nenhuma |
+| `common.sh` e manifestos Arch contra `99a4c97` | idênticos |
+| Teste do `--help` | deixou de exigir `BLOCKED`. Agora exige a marcação destrutiva, o terminal interativo, `ERASE <serial>` e o `plan` só leitura, e a ausência de `BLOCKED` |
+| Asserções de segurança | nenhuma removida ou enfraquecida: a recusa efetiva (`destructive path is BLOCKED`, `Nothing was changed`), a linha exata da trava e o guarda de `SYSROOT` seguem iguais |
+
+Nova VM: não exigida (alteração exclusivamente textual).
 
 ## Pendências consolidadas
 
 | Pendência | Tipo | Bloqueia a liberação do instalador? |
 |---|---|---|
 | Commit de liberação | feito em `5573e55` | — |
-| Corrigir no script os textos que ainda dizem `BLOCKED` (cabeçalho, `--help`, comentário) | commit só de texto | não; o comportamento já está liberado |
+| Corrigir no script os textos que ainda diziam `BLOCKED` | feito na rodada 6 | — |
 | Instalador em hardware físico | manual | não; nunca executado fora de VM |
 | Reboot do Arch físico com o override `--any` | manual | não (é a configuração do host, não do instalador) |
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |

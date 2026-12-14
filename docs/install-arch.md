@@ -5,8 +5,7 @@ Substitui o antigo `base.sh` para **instalações novas**. Não serve para mante
 > **Status: caminho destrutivo LIBERADO** no commit `5573e55` (`DESTRUCTIVE_PATH_VALIDATED=1`), após validação em VM x86_64 descartável do código de `99a4c97` (ver "Liberar o apply" e `docs/validation.md`).
 > `apply` executa todas as verificações, revalida tudo imediatamente antes de destruir e exige a confirmação digitada `ERASE <serial>` num terminal interativo, no live ISO, como root. Não há flag nem variável de ambiente que pule essas verificações.
 > Validado somente em VM. Nunca foi executado em hardware físico, nem em instalação nova com rede só Wi-Fi ou mista.
->
-> Texto desatualizado no próprio script: o cabeçalho, o `--help` (`apply … (BLOCKED: not VM-validated)`) e o comentário antes da confirmação ainda descrevem o caminho como bloqueado. A liberação alterou apenas a constante, para que o código continue idêntico ao validado; corrigir esses textos fica para um commit à parte, só de texto.
+> O cabeçalho, os comentários e o `--help` do script descrevem o estado liberado: `apply` é marcado como destrutivo e o texto explica a confirmação interativa. Essa correção é só de texto (ver "Alterações após a liberação").
 
 ## Requisitos do alvo
 
@@ -155,7 +154,47 @@ O commit de liberação (`5573e55`):
 
 Conferência antes do commit: `git diff 99a4c97 -- scripts/install-arch.sh scripts/lib/common.sh packages/arch/install-base.txt packages/arch/essential.txt packages/arch/hardware-intel.txt` deve mostrar só a linha da trava. Qualquer outra diferença invalida os critérios 3 a 6 e exige nova validação em VM.
 
-Depois da liberação, a mesma regra vale para toda mudança futura: qualquer alteração em `scripts/install-arch.sh` (fora de comentários e textos de ajuda), em `scripts/lib/common.sh` ou nos três manifestos invalida esta validação e exige repetir o roteiro em VM. Se a VM falhar, volte a trava para `0` num commit dedicado.
+## Alterações após a liberação
+
+A validação em VM vale para a **lógica** do instalador de `99a4c97`. Toda mudança futura se encaixa numa de duas classes.
+
+### Exclusivamente textual: não exige nova VM
+
+São só estas:
+
+- linhas de comentário de `scripts/install-arch.sh` (começam com `#`, fora de heredocs de dados);
+- o conteúdo do heredoc `HELP` de `usage()`, que é o texto do `--help`;
+- documentação (`docs/`, `README.md`).
+
+Exige suíte completa e CI verdes. Também exige provar que a parte executável não mudou, comparando o script sem comentários e sem o corpo do `--help`:
+
+```sh
+strip() { git show "${1}:scripts/install-arch.sh" | awk '/^    cat <<.HELP.$/{print; h=1; next} h && /^HELP$/{h=0} !h && !/^[[:space:]]*#/'; }
+diff <(strip 99a4c97) <(strip HEAD)    # só a linha da trava (0 -> 1)
+git diff 99a4c97 HEAD -- scripts/lib/common.sh packages/arch/install-base.txt packages/arch/essential.txt packages/arch/hardware-intel.txt    # vazio
+```
+
+O `strip` só é confiável enquanto nenhum outro heredoc do script tiver linhas iniciadas por `#`. Hoje os heredocs `FINDMNT`, `LSBLK`, `SWAPS` e `NODES` não têm nenhuma; confira com `git diff -U0` se as linhas alteradas fora de comentários estão todas no `HELP`.
+
+### Funcional: exige nova validação em VM
+
+É qualquer outra alteração. Isso inclui:
+
+- condições, comandos executados ou impressos no plano, códigos de saída;
+- mensagens de erro e de recusa (`err`, `dot_die`, `printf` fora do `--help`), que os testes verificam e o usuário lê para decidir;
+- arquivos gravados no alvo;
+- `scripts/lib/common.sh` e os três manifestos Arch;
+- a própria trava.
+
+Uma mudança funcional invalida os critérios 3 a 6 e exige repetir o roteiro em VM antes de publicar. Se a VM falhar, volte a trava para `0` num commit dedicado.
+
+### Histórico
+
+| Commit | Classe | Blob de `scripts/install-arch.sh` | Verificação |
+|---|---|---|---|
+| `99a4c97` | validado em VM | `505424b4640b6524de4c10306cfda8aeecc74181` | `ARCHLAB002`, `ARCHLAB003` |
+| `5573e55` | liberação (só a trava) | `b7aa4fadaaa9954bcda032f03408ab40bb884b26` | diff de uma linha contra `99a4c97` |
+| commit seguinte a `2abec99` | exclusivamente textual (cabeçalho, comentários, `--help`) | `4bc867157c9af3daacb9b6a882548a33e9a7e1c1` | `strip` idêntico ao de `5573e55`; linhas não comentadas alteradas só no `HELP` |
 
 ## Recuperação de falha parcial
 

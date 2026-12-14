@@ -57,7 +57,12 @@ no_destructive() {
 setup_live
 run_inst --help
 assert_eq 0 "$rc" "--help exits 0"
-assert_contains "$out" "BLOCKED" "--help states the blocked apply"
+assert_contains "$out" "DESTRUCTIVE: erases --disk" "--help marks apply as destructive"
+assert_contains "$out" "apply is DESTRUCTIVE: it erases the whole disk" "--help explains what apply erases"
+assert_contains "$out" "interactive terminal" "--help states apply needs an interactive terminal"
+assert_contains "$out" 'type "ERASE <serial>" exactly' "--help states the typed confirmation"
+assert_contains "$out" "plan is read-only" "--help states plan changes nothing"
+assert_not_contains "$out" "BLOCKED" "--help no longer describes apply as blocked"
 run_inst
 assert_eq 2 "$rc" "no command is a usage error"
 run_inst install $ARGS

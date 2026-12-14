@@ -1,12 +1,14 @@
 #!/bin/bash
-# install-arch.sh — plan (and, after VM validation, perform) a FRESH Arch
-# Linux installation from the official live ISO. Replaces the obsolete base.sh.
+# install-arch.sh — plan and perform a FRESH Arch Linux installation from
+# the official live ISO. Replaces the obsolete base.sh.
 #
-# STATUS: the destructive path is BLOCKED. It has not been validated in a
-# disposable x86_64 VM. `apply` performs every safety check and then refuses
-# (see DESTRUCTIVE_PATH_VALIDATED). Only `plan` is usable. There is no flag
-# or environment variable that lifts the block: enabling it requires a
-# reviewed code change after VM validation (docs/install-arch.md).
+# STATUS: the destructive path is released (DESTRUCTIVE_PATH_VALIDATED=1)
+# after validation in disposable x86_64 VMs (docs/validation.md). `plan` is
+# read-only. `apply` ERASES the whole target disk: it runs every safety check,
+# then requires the live ISO, root, an interactive terminal and the typed
+# confirmation "ERASE <serial>", and re-validates right before the first
+# destructive command. No flag or environment variable skips any of this.
+# With a test SYSROOT set (the test suite), apply always refuses.
 #
 # Not for maintaining an existing system: use scripts/bootstrap.sh.
 #
@@ -15,12 +17,14 @@
 #   1  validation failed (disk, environment or arguments content)
 #   2  usage error
 #   3  unsupported platform (not Linux x86_64)
-#   4  refused (blocked destructive path, not root, not live, no confirmation)
+#   4  refused (validation lock or test SYSROOT, not root, not live, no
+#      interactive terminal, not confirmed, disk state changed)
 
 set -euo pipefail
 
-# Flip to 1 ONLY in a reviewed commit that records a successful run in a
-# disposable x86_64 VM (see docs/install-arch.md, "Enabling apply").
+# Set to 1 in a reviewed commit after a successful run in a disposable
+# x86_64 VM (docs/install-arch.md, "Liberar o apply"). Any change to the
+# installer's logic needs a new VM run; set it back to 0 if that run fails.
 readonly DESTRUCTIVE_PATH_VALIDATED=1
 
 readonly MIN_DISK_BYTES=$((20 * 1024 * 1024 * 1024))
@@ -33,8 +37,16 @@ Usage:
                                 --hostname NAME --username NAME --timezone Area/City \
                                 [--locale en_US.UTF-8] [--keymap us] \
                                 [--hardware intel|none]
-  scripts/install-arch.sh apply ...same options...   (BLOCKED: not VM-validated)
+  scripts/install-arch.sh apply ...same options...   (DESTRUCTIVE: erases --disk)
   scripts/install-arch.sh --help
+
+plan is read-only: it validates everything and prints every command.
+
+apply is DESTRUCTIVE: it erases the whole disk given by --disk. It runs only
+from the official live ISO, as root, on an interactive terminal. It prints
+the plan, asks you to type "ERASE <serial>" exactly, re-validates the disk,
+the mounts and /mnt, and only then runs the commands. There is no option to
+skip the confirmation or any check.
 
 The whole disk given by --disk is erased: GPT, 1 GiB EFI system partition
 (FAT32, /boot), ext4 root on the rest, GRUB (x86_64-efi), systemd-networkd +
@@ -510,8 +522,9 @@ step() {
 }
 
 run() {
-    # Plan: print the exact command. Apply: execute it (never reached while
-    # DESTRUCTIVE_PATH_VALIDATED=0).
+    # Plan: print the exact command. Apply: execute it (only after the gate,
+    # the typed confirmation and the re-validation below; never with
+    # DESTRUCTIVE_PATH_VALIDATED=0 or a test SYSROOT).
     local q="" a
     for a in "$@"; do q="$q $(printf '%q' "$a")"; done
     printf '  $%s\n' "$q"
@@ -631,7 +644,7 @@ if [ "$DESTRUCTIVE_PATH_VALIDATED" != "1" ] || [ -n "$SYSROOT" ]; then
     dot_die "$EXIT_REFUSED" "the destructive path is BLOCKED: not yet validated in a disposable x86_64 VM (docs/install-arch.md). Nothing was changed."
 fi
 
-# Unreachable until the block above is lifted by a reviewed commit.
+# Reached only with DESTRUCTIVE_PATH_VALIDATED=1 and no test SYSROOT.
 [ "$LIVE" = 1 ] || dot_die "$EXIT_REFUSED" "not in the live ISO"
 [ -t 0 ] || dot_die "$EXIT_REFUSED" "interactive confirmation required"
 printf '\nALL DATA ON %s (%s) WILL BE DESTROYED.\nType: ERASE %s\n> ' "$DISK" "$DEV" "$SERIAL"
