@@ -116,7 +116,7 @@ Legenda: **N** = executado nativamente; **M** = mocks/fixtures; **CI** = GitHub 
 | Bootstrap apply | M (sandbox) | M (sandbox) | idem; apply real pendente |
 | Stow | M (Stow real em HOME temporário) + V (15 links; não rastreado e nome ambíguo recusados) | M (simulando Darwin) + CI + N (conflitos no worktree detectados) | `tests/test_stow.sh` |
 | Vim (inicialização real, com e sem plugins) | N (Vim real em HOME temporário) + V (sem vim-plug, `ARCHLAB001`) | CI + N (suíte nativa) | `tests/test_vim.sh` |
-| Instalador | N (recusa do disco real, só leitura) + M + V (`eb27391`, `99a4c97`) | n/a | `tests/test_install_arch.sh`; LUKS e swap ativa ainda **P** em VM; critérios em `docs/install-arch.md#liberar-o-apply` |
+| Instalador | N (recusa do disco real, só leitura) + M + V (`eb27391`, `99a4c97`: `ARCHLAB001`–`003`) | n/a | `tests/test_install_arch.sh`; LUKS e swap ativa em VM (`ARCHLAB003`); critérios em `docs/install-arch.md#liberar-o-apply` |
 | Segredos | N (`gitleaks`, padrões) | — | `tests/test_static.sh` |
 
 ### Validação nativa no macOS

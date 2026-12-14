@@ -87,9 +87,10 @@ Gravações de arquivo no modo apply só são permitidas sob `/mnt` (verificado 
 Executada pelo usuário em duas rodadas, sempre com a instalação efetiva feita apenas numa cópia temporária do instalador com `DESTRUCTIVE_PATH_VALIDATED=1` (resultados em `docs/validation.md`):
 
 - rodada 1, commit `eb27391`, VM `ARCHLAB001` (QEMU/KVM x86_64, UEFI, QCOW2 32 GiB);
-- rodada 4, commit `99a4c97`, VM `ARCHLAB002` (x86_64, UEFI 64 bits, ISO live real): plano válido; alias quebrado, serial incorreto, `/dev/vda`, DVD-ROM e `/mnt` não vazio recusados; disco montado por UUID identificado pelo caminho resolvido e por `MAJ:MIN`; instalação completa, boot, rede e sistema aprovados.
+- rodada 4, commit `99a4c97`, VM `ARCHLAB002` (x86_64, UEFI 64 bits, ISO live real): plano válido; alias quebrado, serial incorreto, `/dev/vda`, DVD-ROM e `/mnt` não vazio recusados; disco montado por UUID identificado pelo caminho resolvido e por `MAJ:MIN`; instalação completa, boot, rede e sistema aprovados;
+- rodada 5, instalador de `99a4c97`, VM `ARCHLAB003` (QEMU/KVM x86_64, UEFI 64 bits, disco de 24 GiB), trava em `0`: disco-alvo com LUKS2 fechado e swap ativa no disco-alvo recusados.
 
-Ainda não executados em VM: disco-alvo com LUKS e swap ativa no disco-alvo (cobertos só por fixtures).
+As três VMs usaram a ISO Arch Linux 2026.12.01; validações em 14/12/2026.
 
 Somente numa VM x86_64 descartável, com disco virtual vazio, sem dados do usuário, **nunca no host**. Exemplo com QEMU/OVMF (num host x86_64; emulação em Apple Silicon deve ser identificada como emulação):
 
@@ -115,16 +116,16 @@ A liberação é uma decisão do usuário, feita por um commit dedicado revisado
 
 ### Critérios
 
-| # | Critério | Estado (14/12/2026) |
+| # | Critério | Estado (14/12/2026, após a rodada 5) |
 |---|---|---|
 | 1 | Suíte completa e CI (Arch, macOS Bash 3.2, ShellCheck) verdes no commit validado | atendido: run `49217300531` em `99a4c97` |
 | 2 | Auditoria independente sem bloqueador aberto | atendido: quarta auditoria |
 | 3 | Instalação completa numa VM x86_64 UEFI descartável, a partir de ISO live real, com o **mesmo** código do instalador, alterando só a trava numa cópia temporária | atendido: `ARCHLAB002`, `99a4c97` |
 | 4 | Sistema instalado: boot pelo GRUB, montagens por UUID, rede (DHCP, gateway, DNS), drop-in `--any`, `pacman -Dk`, usuário em `wheel` com `sudo`, root bloqueado, nenhum serviço com falha | atendido: `ARCHLAB002` |
 | 5 | Recusas em VM: serial incorreto, caminho fora de `/dev/disk/by-id`, mídia de instalação, `/mnt` ocupado, alias quebrado, disco montado por alias, trava em `0` | atendido: `ARCHLAB001` e `ARCHLAB002` |
-| 6 | Recusas em VM: disco-alvo com LUKS; swap ativa no disco-alvo | **pendente** (só fixtures). Basta `plan` no live ISO, sem instalar |
-| 7 | Registro da VM: versão da ISO, data, resultados | **pendente**: versão da ISO e data não registradas |
-| 8 | Nenhuma mudança no código validado entre `99a4c97` e a liberação, exceto a trava | verificável no commit de liberação (abaixo) |
+| 6 | Recusas em VM: disco-alvo com LUKS; swap ativa no disco-alvo | atendido: `ARCHLAB003` (LUKS2 fechado; swap de 24 GiB ativa) |
+| 7 | Registro da VM: versão da ISO, data, resultados | atendido: ISO 2026.12.01, 14/12/2026, `docs/validation.md` (rodadas 4 e 5) e corpo do commit de liberação |
+| 8 | Nenhuma mudança no código validado entre `99a4c97` e a liberação, exceto a trava | atendido: blobs idênticos em `137746b`; conferido de novo no commit de liberação |
 
 O comportamento de rede em instalações só Wi-Fi ou mistas não foi validado; não bloqueia a liberação, mas é um risco residual (`docs/validation.md`).
 

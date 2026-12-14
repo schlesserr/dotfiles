@@ -30,7 +30,7 @@ Nada aqui libera o caminho destrutivo do instalador: `DESTRUCTIVE_PATH_VALIDATED
 
 ### Manual — VM descartável (validação do usuário)
 
-Ambiente: QEMU/KVM x86_64, firmware UEFI, disco QCOW2 de 32 GiB com serial `ARCHLAB001`, ISO Arch Linux.
+Ambiente: QEMU/KVM x86_64, firmware UEFI, disco QCOW2 de 32 GiB com serial `ARCHLAB001`, ISO Arch Linux 2026.12.01.
 
 Procedimento: a instalação efetiva foi feita **somente** numa cópia temporária do repositório dentro da VM, alterando apenas `DESTRUCTIVE_PATH_VALIDATED` para `1` nessa cópia. O repositório não foi alterado.
 
@@ -152,7 +152,7 @@ Commit validado: `99a4c97` (o código de `scripts/`, `.vim/`, `.vimrc` e `packag
 
 ### Manual — VM `ARCHLAB002` (instalador de `99a4c97` em ISO live real)
 
-Ambiente: x86_64, UEFI 64 bits, ISO live real do Arch Linux. Instalação efetiva feita **somente** numa cópia temporária do instalador, alterando apenas a trava para `1`; o repositório continua com `DESTRUCTIVE_PATH_VALIDATED=0`.
+Ambiente: x86_64, UEFI 64 bits, ISO live real do Arch Linux 2026.12.01, executado em 14/12/2026. Instalação efetiva feita **somente** numa cópia temporária do instalador, alterando apenas a trava para `1`; o repositório continua com `DESTRUCTIVE_PATH_VALIDATED=0`.
 
 | Verificação | Resultado |
 |---|---|
@@ -174,7 +174,7 @@ Ambiente: x86_64, UEFI 64 bits, ISO live real do Arch Linux. Instalação efetiv
 | Usuário `labuser` no grupo `wheel`, `sudo` funcional, senha do root bloqueada | aprovado |
 | `systemctl --failed` | nenhum serviço com falha |
 
-Não registrados nesta rodada: versão da ISO e data da execução (exigidos no commit de liberação).
+Versão da ISO e data registradas na rodada 5.
 
 ### Manual — MacBook (validação nativa de `99a4c97`, worktree isolado)
 
@@ -205,18 +205,42 @@ Situação: Ethernet sem carrier, Wi-Fi roteável, Tailscale funcional. O `syste
 |---|---|
 | Wait-online no boot de uma máquina física (mista: Ethernet sem carrier + Wi-Fi) | só início manual do serviço, sem reboot |
 | Instalação nova em máquina só Wi-Fi ou mista | nenhuma (as VMs só têm Ethernet virtual) |
-| Instalador: disco-alvo com LUKS, swap ativa no disco-alvo | apenas fixtures (`tests/test_install_arch.sh`); não executado em VM |
 | Instalador: disco com partição montada pelo nome do kernel | fixtures; e o `plan` só-leitura contra o disco do Arch físico (rodada 2), não em VM |
 | Instalador em hardware físico | nenhuma |
 | `bootstrap --apply` real no Mac e no Arch físico a partir do checkout estável | nenhuma (depende do merge) |
+
+## Rodada 5 — recusas restantes em VM e critérios de liberação (relatada em 14/12/2026)
+
+### Manual — VM `ARCHLAB003`
+
+Ambiente: QEMU/KVM x86_64, UEFI 64 bits, disco virtual descartável de 24 GiB, ISO Arch Linux 2026.12.01, executado em 14/12/2026. Instalador idêntico ao de `99a4c97`, com `DESTRUCTIVE_PATH_VALIDATED=0` durante todos os testes (somente `plan`).
+
+| Verificação | Saída do instalador | Resultado |
+|---|---|---|
+| Disco-alvo com volume LUKS2, mantido fechado | `x /dev/vda holds crypto_LUKS (not supported)` | recusado |
+| Swap de 24 GiB criada e ativada no disco-alvo | `x /dev/vda is mounted at [SWAP]` e `x /dev/vda is active swap` | recusado |
+
+Depois dos testes a swap foi desativada e a VM desligada. As três VMs (`ARCHLAB001`, `ARCHLAB002`, `ARCHLAB003`) usaram a mesma ISO 2026.12.01; validações realizadas em 14/12/2026, conforme relatado pelo usuário.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| CI run `49246874510` (commit `137746b`) — Arch Linux, Vim 9.2 | 1056 verificações, 0 falhas |
+| CI run `49246874510` — macOS (`/bin/bash` 3.2, utilitários BSD), Vim 9.1 | 1056 verificações, 0 falhas |
+| CI run `49246874510` — ShellCheck (`-S warning`) | aprovado |
+
+### Conferência do código validado
+
+Em `137746b`, os blobs de `scripts/install-arch.sh`, `scripts/lib/common.sh`, `packages/arch/install-base.txt`, `packages/arch/essential.txt` e `packages/arch/hardware-intel.txt` são idênticos aos de `99a4c97` (no commit, no índice e no worktree). Nenhum arquivo fora de `docs/` mudou entre `99a4c97` e `137746b`.
+
+Com isso os oito critérios de `docs/install-arch.md#liberar-o-apply` estão atendidos, e o usuário autorizou a liberação da trava.
 
 ## Pendências consolidadas
 
 | Pendência | Tipo | Bloqueia a liberação do instalador? |
 |---|---|---|
-| Testes negativos em VM: disco-alvo com LUKS e swap ativa no disco-alvo | manual | sim, enquanto constarem do roteiro (`docs/install-arch.md`); podem ser executados no live ISO da `ARCHLAB002` só com `plan` |
-| Versão da ISO e data da execução em `ARCHLAB002` | registro | sim (vão no corpo do commit de liberação) |
-| Commit de liberação (trava em `1` e teste correspondente) | decisão do usuário | é a própria liberação |
+| Commit de liberação (trava em `1` e teste correspondente) | autorizado pelo usuário | é a própria liberação |
 | Reboot do Arch físico com o override `--any` | manual | não (é a configuração do host, não do instalador) |
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
