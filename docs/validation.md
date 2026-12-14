@@ -74,7 +74,15 @@ Procedimento: a instalação efetiva foi feita **somente** numa cópia temporár
 | `tests/test_stow.sh` | Stow real: arquivos ignorados e não rastreados (`.env`, `.netrc`, `.config/<app>/…`, `.local/share/…`, `.vim/autoload/plug.vim`, `.vim/plugged/…`) bloqueiam dry-run e apply com `HOME` inalterado e geram FAIL no doctor; novo dotfile passa após `git add`; recusa sem `.git`, sem `git`, com checkout aninhado em outro work tree e com `GIT_DIR`/`GIT_WORK_TREE` hostis. |
 | `tests/test_static.sh` | Filtros de caminho do CI e exigência do Vim no job Arch. |
 
-Resultado local ao final da rodada (Arch Linux, Bash 5, Vim 9.2, GNU Stow real, usuário sem privilégios): **936 verificações, 0 falhas** (bootstrap 123, doctor 137, harness 77, install_arch 239, manifests 75, static 60, stow 137, vim 88), também com `VIMINIT` herdado do ambiente. CI ainda não executado para esta rodada (depende do push).
+Resultado local ao final da rodada (Arch Linux, Bash 5, Vim 9.2, GNU Stow real, usuário sem privilégios): **936 verificações, 0 falhas** (bootstrap 123, doctor 137, harness 77, install_arch 239, manifests 75, static 60, stow 137, vim 88), também com `VIMINIT` herdado do ambiente.
+
+CI do commit `e3c06a8` (run `49213068694`, GitHub Actions):
+
+| Job | Resultado | Detalhe |
+|---|---|---|
+| Arch Linux (contêiner, usuário sem privilégios) | aprovado | Vim 9.2, `DOTFILES_TEST_REQUIRE_VIM=1`; 936 verificações, 0 falhas |
+| macOS (`/bin/bash` 3.2, utilitários BSD) | aprovado | Vim 9.1 do sistema com `vim9script`: `tests/test_vim.sh` executado (não *skip*); 936 verificações, 0 falhas |
+| ShellCheck (`-S warning`) | aprovado | |
 
 ### Manual — verificações locais feitas durante a rodada 2
 
@@ -93,8 +101,6 @@ Somente leitura ou em diretórios temporários; nenhum arquivo do `~/.dotfiles` 
 
 | Pendência | Tipo |
 |---|---|
-| CI (Arch, macOS, ShellCheck) dos novos commits — ShellCheck não está instalado neste host | automatizado, após o push |
-| `tests/test_vim.sh` no macOS: roda com o `vim` do sistema se ele suportar `vim9script`; caso contrário é reportado como *skip* (no Arch é obrigatório) | automatizado, conferir no log do CI |
 | Repetir na VM a V01: Vim sem vim-plug, via zsh (`VIMINIT`) e via `~/.vimrc` | manual |
 | Repetir na VM os testes negativos do instalador com a nova identificação por `MAJ:MIN` (o código validado na rodada 1 mudou), incluindo um disco montado por alias (`/dev/disk/by-uuid/…`) | manual |
 | `systemd-networkd-wait-online --any` observado no boot sem acionamento manual; máquinas só Wi-Fi e mistas | manual |
