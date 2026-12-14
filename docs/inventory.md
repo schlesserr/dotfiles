@@ -49,6 +49,8 @@ Configuração com caminho/hardware fixo, preservada sem mudança: `status_comma
 `VIMINIT` aponta para `~/.vim/init.vim`, então `~/.vimrc` (legado) não é carregado quando o `.zshrc` está ativo.
 `lsp.vim` usa `vim9script` → **Vim ≥ 9.0** (Arch: `gvim`, que fornece `vim` com clipboard; macOS: fórmula `vim`).
 
+vim-plug e os plugins são instalados manualmente. Sem eles o Vim inicia sem erros (`init.vim` e `.vimrc` legado): a lista de plugins só é declarada com o vim-plug presente, e mapeamentos (`K`, `gd`, `[d`, `]d`, `<space>f/b/r/t/g`, `<leader>r/e`, `<F10>`–`<F12>` em Python), o `omnifunc` de SQL, o *Black on save* e o colorscheme `gruvbox` do `.vimrc` legado só são aplicados quando o plugin correspondente está em `~/.vim/plugged`. Coberto por `tests/test_vim.sh`.
+
 | Plugin (`plugins.vim`) | Pré-requisito |
 |---|---|
 | tpope/vim-surround, vim-commentary, vim-fugitive, vim-dadbod | git |

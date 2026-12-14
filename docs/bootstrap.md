@@ -101,19 +101,20 @@ Bash puro; cada cenário roda numa sandbox `mktemp` com `HOME`/`XDG_*` próprios
 
 ## Matriz de validação
 
-Legenda: **N** = executado nativamente; **M** = mocks/fixtures; **P** = pendente.
+Legenda: **N** = executado nativamente; **M** = mocks/fixtures; **CI** = GitHub Actions; **V** = manual em VM; **P** = pendente. Registro detalhado, com a separação entre testes automatizados e manuais: `docs/validation.md`.
 
 | Área | Arch (este host) | macOS | Evidência |
 |---|---|---|---|
-| Sintaxe `bash -n` | N | P | `tests/test_static.sh` |
-| ShellCheck | P (não instalado) | P | ver pendências |
-| Compatibilidade Bash 3.2 | M (análise estática) | P | `tests/test_static.sh`; executar no `/bin/bash` do Mac |
+| Sintaxe `bash -n` | N | CI | `tests/test_static.sh` |
+| ShellCheck | CI (não instalado no host) | — | job `shellcheck` |
+| Compatibilidade Bash 3.2 | M (análise estática) | CI (`/bin/bash` 3.2, macOS ARM64) | `tests/test_static.sh`; job `macos` |
 | Manifestos | N (`--check-available` no banco local) | M (API pública Homebrew) | `tests/test_manifests.sh` |
 | Doctor | N (strace: 0 escritas) + M | M | `tests/test_doctor.sh` |
 | Bootstrap dry-run | N (strace: 0 escritas) + M | M | `tests/test_bootstrap.sh` |
 | Bootstrap apply | M (sandbox) | M (sandbox) | idem; apply real pendente |
-| Stow | M (Stow real em HOME temporário) | M (simulando Darwin) | `tests/test_stow.sh` |
-| Instalador | N (recusa do disco real, só leitura) + M | n/a | `tests/test_install_arch.sh`; VM pendente |
+| Stow | M (Stow real em HOME temporário) + V (15 links) | M (simulando Darwin) + CI | `tests/test_stow.sh` |
+| Vim (inicialização real, com e sem plugins) | N (Vim real em HOME temporário) | CI se o Vim do sistema suportar `vim9script` | `tests/test_vim.sh` |
+| Instalador | N (recusa do disco real, só leitura) + M + V (`eb27391`) | n/a | `tests/test_install_arch.sh`; repetir na VM após a mudança de `MAJ:MIN` |
 | Segredos | N (`gitleaks`, padrões) | — | `tests/test_static.sh` |
 
 ### Validação nativa pendente no macOS

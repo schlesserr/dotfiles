@@ -10,13 +10,14 @@ scripts/bootstrap.sh              # plano (dry-run)
 scripts/bootstrap.sh --apply      # pacotes + links, após confirmação
 ```
 
-Prefira o bootstrap a um `stow .` manual: ele aplica as exclusões por plataforma (i3 só no Arch, `rex-yubikey` só no macOS) e recusa conflitos.
+Prefira o bootstrap a um `stow .` manual: ele aplica as exclusões por plataforma (i3 só no Arch, `rex-yubikey` só no macOS), recusa conflitos e recusa vincular arquivos que o Git não rastreia (um `stow .` manual vincularia também arquivos locais ignorados, como `.env` ou `.vim/plugged/`).
 
 | Documento | Conteúdo |
 |---|---|
 | `docs/bootstrap.md` | perfis, manifestos, doctor, bootstrap, testes, matriz de validação |
 | `docs/ARCHITECTURE.md` | objetivos, layout, fronteiras de confiança, decisões |
 | `docs/inventory.md` | inventário classificado e divergências |
+| `docs/validation.md` | registro das validações: automatizadas (suíte, CI) e manuais (máquinas físicas, VM) |
 | `docs/install-arch.md` | instalador Arch (caminho destrutivo bloqueado até validação em VM) |
 | `docs/recovery.md` | rollback, falhas, reconciliação, `base.sh` |
 | `docs/rex-yubikey.md` | encaminhamento de YubiKey via Rex (macOS) |

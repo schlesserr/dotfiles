@@ -82,7 +82,9 @@ A antiga opção `--ethernet-optional` (Ethernet `RequiredForOnline=no`) foi rem
 
 Gravações de arquivo no modo apply só são permitidas sob `/mnt` (verificado no código).
 
-## Validação em VM descartável (pendente)
+## Validação em VM descartável
+
+Rodada 1 executada pelo usuário sobre o commit `eb27391` (QEMU/KVM x86_64, UEFI, QCOW2 32 GiB, serial `ARCHLAB001`), com a instalação efetiva feita apenas numa cópia temporária com `DESTRUCTIVE_PATH_VALIDATED=1`: resultados em `docs/validation.md`. A identificação de dispositivos montados mudou depois dela (`MAJ:MIN` e aliases resolvidos): repita os testes negativos — inclusive um disco montado por `/dev/disk/by-uuid/…` — antes de liberar o apply.
 
 Somente numa VM x86_64 descartável, com disco virtual vazio, sem dados do usuário, **nunca no host**. Exemplo com QEMU/OVMF (num host x86_64; emulação em Apple Silicon deve ser identificada como emulação):
 
@@ -100,7 +102,7 @@ O `serial=` dá ao disco virtual um `/dev/disk/by-id/nvme-…_VMTEST001`. Roteir
 1. No live da VM: copiar o repositório (ex.: `git clone` HTTPS só leitura ou `scp`), rodar `plan` e conferir cada comando.
 2. Executar os comandos do plano manualmente, em ordem, anotando divergências.
 3. Reiniciar a VM, conferir boot, rede (`networkctl`, `resolvectl`), login, `sudo`, `scripts/doctor.sh`, `scripts/bootstrap.sh` (dry-run e apply).
-4. Testes negativos na VM: segundo disco montado, disco com LUKS, swap ativa, serial errado.
+4. Testes negativos na VM: segundo disco montado (pelo nome e por alias `/dev/disk/by-*`), disco com LUKS, swap ativa, serial errado, caminho fora de `/dev/disk/by-id`, mídia de instalação, `/mnt` ocupado.
 
 ## Liberar o apply
 
