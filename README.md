@@ -20,6 +20,7 @@ Prefira o bootstrap a um `stow .` manual: ele aplica as exclusões por plataform
 | `docs/validation.md` | registro das validações: automatizadas (suíte, CI) e manuais (máquinas físicas, VM) |
 | `docs/install-arch.md` | instalador Arch (caminho destrutivo liberado após validação em VM; só para disco dedicado no live ISO) |
 | `docs/recovery.md` | rollback, falhas, reconciliação, `base.sh` |
+| `docs/lockscreen.md` | política de bloqueio de tela no Arch/i3 (inatividade, manual, suspensão) |
 | `docs/rex-yubikey.md` | encaminhamento de YubiKey via Rex (macOS) |
 
 `base.sh` é obsoleto e inseguro: não execute (ver `docs/recovery.md`).

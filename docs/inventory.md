@@ -11,10 +11,10 @@ Inventário observado ≠ manifesto aprovado. Cada item abaixo indica o destino 
 
 | Item | Observação | Decisão |
 |---|---|---|
-| `xss-lock` | executado pelo i3 no startup, **não instalado** | `desktop.txt` (obrigatório); doctor reporta FAIL no perfil desktop |
+| `xss-lock` | executado pelo i3 no startup; ausente no levantamento de 12/12/2026, **instalado** desde então (`xss-lock 0.4.0-1`, conferido no Arch físico em 14/12/2026). Aciona o `betterlockscreen` na inatividade (`docs/lockscreen.md`) | `desktop.txt` (obrigatório) |
 | `imagemagick` (`import`) | atalho de screenshot do i3; instalado só como dependência | `desktop.txt` |
 | `psmisc` (`killall`) | `$refresh_i3status`; instalado só como dependência | `desktop.txt` |
-| `i3lock` | fornecido por `i3lock-color` (dependência AUR de `betterlockscreen`) | sem entrada própria; coberto por `betterlockscreen` |
+| `i3lock` | fornecido por `i3lock-color` (`2.13.c.5-3`, dependência AUR de `betterlockscreen` `4.4.0-1`); não é chamado diretamente pelo i3 | sem entrada própria; coberto por `betterlockscreen` |
 | `FiraCode Nerd Font Mono` | fonte do i3; vem de `nerd-fonts-complete-mono-glyphs` (AUR) | `aur.txt`; alternativa oficial `ttf-firacode-nerd` documentada |
 | `npm` | instalado via pacman como dependência | `development.txt` (explícito) |
 | `nvm` | explícito, mas não inicializado pelo `.zshrc` | `extras.txt` |

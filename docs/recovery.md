@@ -44,7 +44,7 @@ Depois do merge do PR, um passo por vez:
 3. Descartar a versão local de `.stowrc` (o conteúdo já está no PR e no patch):
    `git -C ~/.dotfiles restore .stowrc`
 4. Atualizar sem nova consulta à rede (usa o que o passo 2 trouxe): `git -C ~/.dotfiles switch main && git -C ~/.dotfiles merge --ff-only origin/main`
-5. Verificar: `cd ~/.dotfiles && scripts/doctor.sh --profile essential,development,desktop,system` e `scripts/bootstrap.sh --profile essential,development,desktop,system` (dry-run; esperado: nada a vincular, apenas `xss-lock` a instalar).
+5. Verificar: `cd ~/.dotfiles && scripts/doctor.sh --profile essential,development,desktop,system` e `scripts/bootstrap.sh --profile essential,development,desktop,system` (dry-run; esperado: nada a vincular e nada a instalar; o `xss-lock` já está instalado desde 14/12/2026).
 6. Opcional, após conferir: remover o worktree de desenvolvimento (`git -C ~/.dotfiles worktree remove ~/Projects/dotfiles-reproducible`) e as branches locais `feat/reproducible-environment` e `feat/reproducible-environment-wt` (`git branch -d`, que recusa se não estiverem mescladas).
 
 ## `systemd-networkd-wait-online` (Arch)

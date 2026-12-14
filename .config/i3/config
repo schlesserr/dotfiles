@@ -3,7 +3,11 @@ set $mod Mod4
 
 font pango:FiraCode Nerd Font Mono 10
 
-exec --no-startup-id xss-lock --transfer-sleep-lock -- i3lock --nofork
+# Screen lock policy: docs/lockscreen.md. xss-lock starts the same lock as
+# $mod+Shift+comma when the X screen saver activates (idle timeout set by the
+# X server, not here). --ignore-sleep: locking before suspend is done by
+# betterlockscreen@<user>.service, so xss-lock never starts a second locker.
+exec --no-startup-id xss-lock --ignore-sleep -- betterlockscreen -l dim
 
 # exec --no-startup-id nm-applet
 

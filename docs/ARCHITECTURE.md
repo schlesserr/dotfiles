@@ -61,6 +61,7 @@ Validação nativa: ver a seção "Matriz de validação" em `docs/bootstrap.md`
     ├── bootstrap.md             # uso, perfis, validação
     ├── install-arch.md          # instalador Arch
     ├── recovery.md              # recuperação e rollback
+    ├── lockscreen.md            # política de bloqueio de tela (Arch/i3)
     └── rex-yubikey.md           # existente
 ```
 
@@ -160,7 +161,7 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 | D3 | Homebrew: `brew bundle install --no-upgrade --file=…` | `brew bundle` faz upgrade por padrão; nunca cleanup |
 | D4 | AUR e repositórios de terceiros apenas como passos manuais | PKGBUILD/chaves exigem revisão humana |
 | D5 | `nodejs` + `npm` do sistema no Arch; `nvm` movido para `extras` | `.zshrc` não inicializa nvm; pyright depende de nodejs |
-| D6 | `xss-lock`, `imagemagick`, `psmisc` explícitos em `desktop` | usados diretamente pelo i3; `xss-lock` está ausente no host |
+| D6 | `xss-lock`, `imagemagick`, `psmisc` explícitos em `desktop` | usados diretamente pelo i3; `xss-lock` estava ausente no host no levantamento e foi instalado depois (`0.4.0-1`) |
 | D7 | Casks fora do `homebrew/cask` (AeroSpace via tap oficial `nikitabobko/tap`; VoiceStudio, Rex sem cask verificado) | não inventar identificadores; VoiceStudio/Rex ficam manuais |
 | D8 | Instalador com caminho destrutivo bloqueado até validação em VM; liberado em `5573e55` | sem VM x86_64 descartável disponível na etapa inicial; liberado após as VMs `ARCHLAB001`–`003` e os oito critérios de `docs/install-arch.md` |
 | D9 | `base.sh` permanece no repositório nesta PR, ignorado pelo Stow; retirada em PR separada após rotação | contém 1 linha com padrão de senha (conteúdo não exibido); remover o arquivo não remove do histórico, a ação real é rotação |
@@ -178,6 +179,7 @@ plataforma → Bash/ferramentas → pacotes do perfil (consulta local: `pacman -
 | D21 | Só arquivos no índice Git (`git ls-files`) são vinculados; tracking indeterminável (sem `git`, sem `.git`, checkout aninhado) recusa; `GIT_DIR`/`GIT_WORK_TREE` do ambiente ignorados | o Stow vincularia arquivos locais ignorados pelo `.gitignore` (`.env`, `.netrc`, `.config/<app>`, `.vim/plugged`…), reproduzido com Stow real em cópia temporária |
 | D23 | Nomes com caractere de controle ou ` => ` no repositório recusam o Stow antes de executá-lo; parser do plano estrito (um ` => ` por `LINK`, origem terminando em `/<alvo>`); verificação de rastreamento exata por arquivo | terceira auditoria: `.zshrc => x` não rastreado era planejado como `.zshrc` e vinculado; um nome com quebra de linha forjava uma linha `MKDIR:` (reproduzido com Stow real). `git ls-files` cita nomes com `"`/`\`/controle, tornando a comparação ambígua |
 | D24 | Alias de dispositivo só é aceito se terminar num dispositivo de bloco existente sob `/dev` | terceira auditoria: alias quebrado era tratado como dispositivo distinto (plano válido com montagem btrfs por alias quebrado, swap, mídia de boot e `--disk`) |
+| D25 | Bloqueio de tela: inatividade por `xss-lock --ignore-sleep -- betterlockscreen -l dim`; suspensão só por `betterlockscreen@<usuário>.service`; manual por `$mod+Shift+comma` com o mesmo efeito | o comando anterior (`--transfer-sleep-lock -- i3lock --nofork`) usava um `i3lock` sem a tela personalizada e, com o serviço de suspensão habilitado, iniciaria dois bloqueadores a cada suspensão. Política em `docs/lockscreen.md` |
 | D22 | Filtro `pull_request` do CI inclui `docs/**`, `.*` e `.*/**`; job Arch exige os testes do Vim (`DOTFILES_TEST_REQUIRE_VIM=1`) | alterações em dotfiles (`.vim/`, `.zshrc`, `.gitignore`…) não disparavam a suíte |
 
 ## 11. Critérios de aceitação

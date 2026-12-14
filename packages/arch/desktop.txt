@@ -16,7 +16,7 @@ ly              # display manager (ly@.service); enable manually
 rofi
 picom           # ~/.config/picom.conf is not versioned (manual)
 dunst
-xss-lock        # started by i3; was missing on the host
+xss-lock        # started by i3: idle lock through betterlockscreen (docs/lockscreen.md)
 psmisc          # killall, used by $refresh_i3status
 feh             # wallpaper
 scrot           # $mod+Shift+p
