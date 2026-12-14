@@ -79,6 +79,12 @@ assert_contains "$wf" "runuser -u tester" "CI runs the Arch suite as an unprivil
 assert_contains "$wf" 'ln -s /bin/bash' "CI runs the macOS suite with /bin/bash"
 assert_contains "$wf" 'BASH_VERSINFO[0]}" -eq 3' "CI asserts Bash 3.2 on macOS"
 assert_contains "$wf" "shellcheck -x" "CI runs ShellCheck"
+# Path filters: dotfile changes (top-level dotfiles and anything below a
+# top-level dot directory) must run the suite, not only scripts/tests.
+for pat in '"scripts/**"' '"tests/**"' '"packages/**"' '"docs/**"' '".*"' '".*/**"'; do
+    assert_contains "$(sed -n '/^  pull_request:/,/^  workflow_dispatch:/p' "$WF")" "      - $pat" "CI pull_request paths include $pat"
+done
+assert_contains "$wf" "DOTFILES_TEST_REQUIRE_VIM=1 bash tests/run.sh" "CI Arch job requires the real Vim startup tests"
 
 # Whitespace and secrets hygiene in this change.
 assert_eq "" "$(git -C "$T_REPO" diff --check 504d2d4 -- . 2>/dev/null || true)" "git diff --check against baseline"

@@ -9,12 +9,19 @@ name: tests
 
 on:
   pull_request:
+    # Every change the suite can see: scripts, tests, manifests, docs (the
+    # static secret scan reads them) and every dotfile. ".*" is any
+    # top-level dotfile (.zshrc, .vimrc, .tmux.conf, .stowrc, .gitignore,
+    # which decides what is tracked and therefore linked) and ".*/**"
+    # anything below a top-level dot directory (.vim, .config, .local,
+    # .github), so new dotfiles are covered without editing this list.
     paths:
       - "scripts/**"
       - "tests/**"
       - "packages/**"
-      - ".stowrc"
-      - ".github/workflows/tests.yml"
+      - "docs/**"
+      - ".*"
+      - ".*/**"
   workflow_dispatch:
 
 permissions:
@@ -42,7 +49,7 @@ jobs:
           useradd --create-home tester
           cp -a "$GITHUB_WORKSPACE" /home/tester/repo
           chown -R tester: /home/tester/repo
-          runuser -u tester -- bash -c 'git config --global --add safe.directory /home/tester/repo && cd /home/tester/repo && stow --version && bash tests/run.sh'
+          runuser -u tester -- bash -c 'git config --global --add safe.directory /home/tester/repo && cd /home/tester/repo && stow --version && vim --version | head -n 1 && DOTFILES_TEST_REQUIRE_VIM=1 bash tests/run.sh'
 
   macos:
     name: macOS (/bin/bash 3.2, BSD tools)
@@ -65,7 +72,9 @@ jobs:
           bash --version | head -n 1
           bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ] && [ "${BASH_VERSINFO[1]}" -eq 2 ]'
       - name: Run the suite
-        run: bash tests/run.sh
+        run: |
+          vim --version | head -n 1 || true
+          bash tests/run.sh
 
   shellcheck:
     name: ShellCheck
