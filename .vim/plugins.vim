@@ -1,3 +1,9 @@
+" vim-plug is installed by hand (docs/bootstrap.md). Without it there are no
+" plugins: skip the list instead of failing on every line (E117/E492).
+if empty(globpath(&runtimepath, 'autoload/plug.vim'))
+    finish
+endif
+
 call plug#begin()
     Plug 'tpope/vim-surround'
     Plug 'tpope/vim-commentary'

@@ -1,0 +1,11 @@
+# Arch — fresh installation only (scripts/install-arch.sh, via pacstrap).
+# NOT a bootstrap profile: the bootstrap never reinstalls kernel, firmware or bootloader.
+
+base
+linux
+linux-firmware
+grub
+efibootmgr
+dosfstools
+sudo            # dependency of base-devel on the host; explicit for a fresh install
+iwd             # Wi-Fi on first boot (systemd-networkd + iwd); credentials entered manually

@@ -1,0 +1,6 @@
+# Arch — packages from third-party pacman repositories. MANUAL ONLY.
+# The bootstrap lists them and never adds repositories or signing keys.
+# Format: package    # repository and official source to verify
+
+rex             # repo [rex], https://superlogical.com — provides rex.socket (user)
+chatgpt-bin     # repo [openai-chatgpt]

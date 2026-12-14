@@ -1,0 +1,19 @@
+# Arch — system profile. Packages only: the bootstrap NEVER enables, starts,
+# restarts or configures these services, the network, the firewall or zram.
+
+wpa_supplicant
+tailscale
+ufw
+reflector
+pacman-contrib
+zram-generator
+bluez
+bluez-utils
+blueman
+cups
+ghostscript
+smartmontools
+timeshift
+lshw
+usbutils
+sysfsutils

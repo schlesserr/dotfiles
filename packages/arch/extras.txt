@@ -1,0 +1,20 @@
+# Arch — optional tools and diagnostics. Never installed by default.
+
+btop
+duf
+superfile
+yazi
+tldr
+task
+xsv
+yt-dlp
+nmap
+tcpdump
+whois
+testdisk
+gparted
+mesa-utils
+solaar
+lazydocker      # Docker was removed; works with Podman only if its socket is configured
+nvm             # not initialised by .zshrc; system nodejs is the default runtime
+python-pyqt5    # kept from inventory; no direct use found in the configuration

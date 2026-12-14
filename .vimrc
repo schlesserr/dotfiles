@@ -1,4 +1,14 @@
+" Legacy configuration: loaded only when VIMINIT is not set (the .zshrc sets
+" it to ~/.vim/init.vim). vim-plug and the plugins are installed by hand
+" (docs/bootstrap.md); without them this file must still load cleanly, so
+" plugin-specific settings are guarded with s:has().
+let s:plug_available = !empty(globpath(&runtimepath, 'autoload/plug.vim'))
+function! s:has(name) abort
+    return s:plug_available && isdirectory(expand('~/.vim/plugged/' . a:name))
+endfunction
+
 " plugins
+if s:plug_available
 call plug#begin('~/.vim/plugged')
     Plug 'vim-python/python-syntax'
     Plug 'tpope/vim-fugitive'
@@ -49,11 +59,13 @@ call plug#begin('~/.vim/plugged')
                          \    }
                          \   }}
                          \ }]
+        if s:has('lsp')
         autocmd VimEnter * call LspAddServer(lspServers)
 
         nnoremap <buffer> gd <Cmd>LspGotoDefinition<CR>
         nnoremap <buffer> [d <Cmd>LspDiagPrev<CR>
         nnoremap <buffer> ]d <Cmd>LspDiagNext<CR>
+        endif
 
 
     Plug 'itchyny/lightline.vim'
@@ -72,17 +84,21 @@ call plug#begin('~/.vim/plugged')
     Plug 'psf/black', {'branch': 'stable'}
         let g:black_linelength = 79
         let g:black_skip_string_normalization = 1
+        if s:has('black')
         augroup black_on_save
           autocmd!
           autocmd BufWritePre *.py Black
         augroup end
+        endif
 
 
     Plug 'junegunn/fzf', { 'do': { -> fzf#install() } }
     Plug 'junegunn/fzf.vim'
+        if s:has('fzf') && s:has('fzf.vim')
         :nmap <space>f :Files<CR>
         :nmap <space>b :Buffers<CR>
         :nmap <space>r :Rg<CR>
+        endif
         let g:fzf_layout = {'window': {'width': 0.9, 'height': 0.6, 'relative': v:true, 'yoffset': 1.0 }}
         let g:fzf_colors =
                     \ {'fg':      ['fg', 'Normal'],
@@ -106,6 +122,7 @@ call plug#begin('~/.vim/plugged')
         let g:gruvbox_italicize_strings=1
 
 call plug#end()
+endif
 
 filetype plugin indent on
 let python_highlight_all=1
@@ -142,5 +159,7 @@ autocmd FileType css setlocal tabstop=2 shiftwidth=2 softtabstop=2
 autocmd FileType javascript setlocal tabstop=2 shiftwidth=2 softtabstop=2
  
 set bg=dark
-colorscheme gruvbox
+if s:has('gruvbox')
+    colorscheme gruvbox
+endif
 highlight Comment cterm=italic

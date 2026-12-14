@@ -1,0 +1,16 @@
+# Arch — AUR packages. MANUAL ONLY, explicit opt-in.
+# Review each PKGBUILD (source URLs, checksums, signatures) and build as a
+# regular user with makepkg; never as root. The bootstrap only prints them.
+
+yay                              # AUR helper; build it manually from its PKGBUILD first
+betterlockscreen                 # used by i3 (lock + wallpaper); pulls i3lock-color
+nerd-fonts-complete-mono-glyphs  # provides "FiraCode Nerd Font Mono" used by the i3 bar
+oh-my-posh                       # prompt; .zshrc falls back if absent
+sqls                             # SQL language server used by .vim/lsp.vim
+picom-conf-git
+ttf-0xproto                      # redundant with ttf-0xproto-nerd; optional
+ttf-apple-emoji
+localsend
+brave-bin                        # optional
+bisq-desktop                     # optional
+trezor-suite-appimage            # optional

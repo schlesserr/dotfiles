@@ -1,0 +1,24 @@
+# Arch — essential profile.
+# Shell, editor, Git, Stow and the CLI tools used by .zshrc and .vim.
+# Format: one package per line; '#' starts a comment. No commands, no variables.
+# Installed by: scripts/bootstrap.sh (default profile) and scripts/install-arch.sh.
+
+zsh
+git
+stow
+gvim            # provides vim (Vim 9, vim9script) with X11 clipboard; conflicts with vim
+openssh         # client; sshd is never enabled by the bootstrap
+fzf
+fd
+ripgrep
+bat
+eza
+zoxide
+atuin
+tmux
+jq
+tree
+unzip
+wget
+man-db
+man-pages
