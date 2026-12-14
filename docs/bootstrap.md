@@ -82,7 +82,9 @@ Estados: `OK`, `WARN` (recomendado/opcional ausente ou aviso conhecido), `FAIL`,
 | 1 | uma fase falhou, a consulta de pacotes falhou, ou o doctor final reportou FAIL (ambiente incompleto; rode de novo para retomar) |
 | 2 | erro de uso |
 | 3 | plataforma não suportada |
-| 4 | recusado: root, conflitos Stow, `.stowrc` do repositório fora da allowlist, plano Stow com operação diferente de `LINK`/`MKDIR`, worktree vinculado, sem confirmação, pré-requisito bloqueante (também em dry-run) |
+| 4 | recusado: root, conflitos Stow, `.stowrc` do repositório fora da allowlist, plano Stow com operação diferente de `LINK`/`MKDIR`, plano Stow com arquivo não rastreado pelo Git (ou rastreamento indeterminável), worktree vinculado, sem confirmação, pré-requisito bloqueante (também em dry-run) |
+
+Somente arquivos rastreados pelo Git (presentes no índice: `git ls-files`) são vinculados. O Stow vincularia qualquer arquivo do checkout que não esteja na lista de ignore — inclusive arquivos locais ignorados pelo `.gitignore` (`.env`, `.netrc`, `.config/<app>/…`, `.local/share/…`, `.vim/autoload/plug.vim`, `.vim/plugged/…`) ou apenas não rastreados. Se o plano contém algum, dry-run e apply recusam (4) e listam os arquivos; o doctor reporta FAIL. Remova-os do checkout ou, se fizerem parte dos dotfiles, `git add`. Sem `git`, fora de um checkout Git, ou com o checkout aninhado em outro work tree, o rastreamento é indeterminável e o link é recusado. `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` do ambiente são ignorados nessa consulta.
 
 Fases do apply: pacotes → Stow (revalidado imediatamente antes; conflito aborta sem criar nenhum link) → doctor. Log em `${XDG_STATE_HOME:-~/.local/state}/dotfiles/bootstrap-*.log`. Não há rollback automático de pacotes.
 

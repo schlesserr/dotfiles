@@ -430,6 +430,43 @@ dot_stow_exec() {
     )
 }
 
+dot_untracked_files() {
+    # dot_untracked_files REPO FILES -> prints the FILES (one per line,
+    # relative to REPO, e.g. Stow LINK targets) that are not in REPO's Git
+    # index: local, untracked or ignored files (.env, ~/.vim/plugged copies,
+    # credentials...) that must never be linked into HOME. Returns 2, printing
+    # nothing, when the tracked files cannot be listed (git missing, REPO is
+    # not the top of a Git work tree, git error): callers refuse to link.
+    # Git's environment overrides are dropped so the answer is about REPO.
+    local repo="$1" files="$2" canon top tracked f nl='
+'
+    command -v git >/dev/null 2>&1 || return 2
+    canon=$(cd -P "$repo" 2>/dev/null && pwd -P) || return 2
+    top=$(dot_git "$repo" rev-parse --show-toplevel 2>/dev/null) || return 2
+    [ -n "$top" ] && [ "$(cd -P "$top" 2>/dev/null && pwd -P)" = "$canon" ] || return 2
+    tracked=$(dot_git "$repo" ls-files --cached --full-name 2>/dev/null) || return 2
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        case "$nl$tracked$nl" in
+            *"$nl$f$nl"*) ;;
+            *) printf '%s\n' "$f" ;;
+        esac
+    done <<FILES
+$files
+FILES
+    return 0
+}
+
+dot_git() {
+    # dot_git REPO ARGS... -> git on REPO, ignoring GIT_DIR, GIT_WORK_TREE
+    # and similar overrides; paths printed verbatim (core.quotepath=off).
+    local repo="$1"
+    shift
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+        -u GIT_OBJECT_DIRECTORY -u GIT_CEILING_DIRECTORIES -u GIT_DISCOVERY_ACROSS_FILESYSTEM \
+        git -C "$repo" -c core.quotepath=off "$@"
+}
+
 dot_stow_classify() {
     # dot_stow_classify OUTPUT (of `stow -v`, simulated or not) -> sets
     #   DOT_STOW_PENDING     LINK targets, sorted

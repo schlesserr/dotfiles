@@ -199,6 +199,99 @@ assert_contains "$out" "MV: .vimrc" "H03 unexpected operation listed"
 assert_eq "" "$(grep '^stow ' "$MOCK_LOG" | grep -v -- ' -n ' || true)" "H03 stow only ever simulated"
 assert_eq "$snap" "$(t_snapshot "$HOME")" "H03 HOME unchanged with an unsafe plan"
 
+# ------------------- only files tracked by Git are ever linked ----------
+# Stow links whatever lies in the checkout. Local files there, ignored by
+# .gitignore or simply untracked, must never reach HOME.
+LOCAL_FILES=".env .netrc .config/secret-app/token .local/share/app/db .vim/autoload/plug.vim .vim/plugged/x/plugin/x.vim"
+add_local_files() {
+    local f
+    for f in $LOCAL_FILES; do
+        mkdir -p "$(dirname "$REPO/$f")"
+        printf 'local secret\n' > "$REPO/$f"
+    done
+}
+
+setup; as_arch
+add_local_files
+assert_eq "" "$(cd "$REPO" && git ls-files -- $LOCAL_FILES)" "untracked: fixtures are not in the Git index"
+snap=$(t_snapshot "$HOME")
+out=$(bash "$REPO/scripts/bootstrap.sh" --skip-packages < /dev/null 2>&1); rc=$?
+assert_eq 4 "$rc" "untracked: dry-run BLOCKED"
+assert_contains "$out" "UNTRACKED: Stow would link files Git does not track" "untracked: reported in the plan"
+for f in $LOCAL_FILES; do
+    assert_contains "$out" "! $f" "untracked: $f listed"
+done
+apply_stow
+assert_eq 4 "$rc" "untracked: apply refused"
+assert_eq "$snap" "$(t_snapshot "$HOME")" "untracked: HOME unchanged (no link, no log)"
+for f in $LOCAL_FILES; do
+    assert_file_absent "$HOME/$f" "untracked: $f not linked"
+done
+doc=$(bash "$REPO/scripts/doctor.sh" < /dev/null 2>&1); doc_rc=$?
+assert_eq 1 "$doc_rc" "untracked: doctor exits 1"
+assert_contains "$doc" "[FAIL] Stow would link files Git does not track" "untracked: doctor reports FAIL"
+assert_contains "$doc" "- .env" "untracked: doctor lists the files"
+
+# Removing the local files allows the run; nothing else changes.
+t_rm "$REPO/.env" "$REPO/.netrc" "$REPO/.config/secret-app" "$REPO/.local/share" "$REPO/.vim/autoload" "$REPO/.vim/plugged"
+apply_stow
+assert_eq 0 "$rc" "untracked: apply succeeds once the local files are gone"
+expected=$(printf '%s\n%s\n' "$COMMON_LINKS" "$ARCH_ONLY" | LC_ALL=C sort)
+assert_eq "$expected" "$(linked_set)" "untracked: exactly the reviewed link set"
+
+# A new dotfile added to the index (git add) is tracked and may be linked.
+setup; as_arch
+printf 'new\n' > "$REPO/.newrc"
+apply_stow
+assert_eq 4 "$rc" "untracked new dotfile: refused before git add"
+assert_contains "$out" ".newrc" "untracked new dotfile: named"
+(cd "$REPO" && git add .newrc)
+apply_stow
+assert_eq 0 "$rc" "tracked new dotfile (git add): apply succeeds"
+assert_symlink "$HOME/.newrc" "tracked new dotfile: linked"
+
+# Tracking unknown: fail closed.
+setup; as_arch
+t_rm "$REPO/.git"
+snap=$(t_snapshot "$HOME")
+out=$(bash "$REPO/scripts/bootstrap.sh" --skip-packages < /dev/null 2>&1); rc=$?
+assert_eq 4 "$rc" "not a Git checkout: dry-run BLOCKED"
+assert_contains "$out" "cannot list the files tracked by Git" "not a Git checkout: reason given"
+apply_stow
+assert_eq 4 "$rc" "not a Git checkout: apply refused"
+assert_eq "$snap" "$(t_snapshot "$HOME")" "not a Git checkout: HOME unchanged"
+doc=$(bash "$REPO/scripts/doctor.sh" < /dev/null 2>&1)
+assert_contains "$doc" "[FAIL] Cannot list the files tracked by Git" "not a Git checkout: doctor reports FAIL"
+
+setup; as_arch
+t_rm "$T_TMP/bin/git" "$T_TMP/sysbin/git"
+apply_stow
+assert_eq 4 "$rc" "git missing: apply refused"
+assert_contains "$out" "cannot list the files tracked by Git" "git missing: reason given"
+
+# Checkout without its own .git inside another work tree (here: HOME):
+# the enclosing repository's index says nothing about the checkout.
+setup; as_arch
+t_rm "$REPO/.git"
+t_repo_git_index "$HOME"
+apply_stow
+assert_eq 4 "$rc" "checkout nested in another Git work tree: apply refused"
+assert_contains "$out" "cannot list the files tracked by Git" "nested checkout: reason given"
+
+# GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE from the environment are ignored:
+# an index that does track the local files cannot whitelist them.
+setup; as_arch
+add_local_files
+(cd "$REPO" && git --git-dir="$T_TMP/other.git" init -q && git --git-dir="$T_TMP/other.git" --work-tree="$REPO" add -A -f .) >/dev/null 2>&1
+export GIT_DIR="$T_TMP/other.git" GIT_WORK_TREE="$REPO"
+apply_stow
+unset GIT_DIR GIT_WORK_TREE
+assert_eq 4 "$rc" "hostile GIT_DIR/GIT_WORK_TREE: apply still refused"
+assert_contains "$out" ".env" "hostile GIT_DIR: local files still reported"
+for f in $LOCAL_FILES; do
+    assert_file_absent "$HOME/$f" "hostile GIT_DIR: $f not linked"
+done
+
 . "$T_REPO/scripts/lib/common.sh"
 dot_stow_classify "$(printf 'MKDIR: .config/i3\nLINK: .zshrc => .dotfiles/.zshrc\nWARNING: in simulation mode so not modifying filesystem.\n')"
 assert_eq ".zshrc" "$DOT_STOW_PENDING" "H03 classify: LINK targets"

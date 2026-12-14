@@ -262,6 +262,22 @@ t_repo_copy() {
     t_within_sandbox "$dest" || t_abort "copy outside sandbox: $dest"
     mkdir -p "$dest"
     (cd "$T_REPO" && tar cf - --exclude=./.git .) | (cd "$dest" && tar xf -)
+    t_repo_git_index "$dest"
+}
+
+t_repo_git_index() {
+    # t_repo_git_index DIR -> DIR becomes a Git work tree whose index holds
+    # every file not ignored by its .gitignore (like a fresh clone: bootstrap
+    # links only tracked files). Real git, never the recording mock; no
+    # commit, no network, nothing outside the sandbox.
+    local dir="$1"
+    t_within_sandbox "$dir" || t_abort "git index outside sandbox: $dir"
+    (
+        cd "$dir" || exit 1
+        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+        PATH="$T_ORIG_PATH" git -c init.defaultBranch=main init -q . &&
+            PATH="$T_ORIG_PATH" git add -A .
+    ) >/dev/null 2>&1 || t_abort "cannot create the Git index of the repository copy"
 }
 
 t_snapshot() {

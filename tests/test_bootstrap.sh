@@ -143,6 +143,7 @@ assert_contains "$out" "links are planned after the package step" "stow plan def
 # ----------------------------------------------------------- worktree -----
 setup; t_as_arch
 t_pacman_installed $(all_pkgs essential development)
+t_rm "$REPO/.git"
 printf 'gitdir: /somewhere/.git/worktrees/x\n' > "$REPO/.git"
 before_home=$(t_snapshot "$HOME")
 run_boot

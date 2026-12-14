@@ -128,7 +128,8 @@ PLAN_WARNINGS=()
 STOW_PENDING=""
 STOW_CONFLICTS=""
 STOW_UNEXPECTED=""
-STOW_STATE="unknown"      # clean | pending | conflicts | unsafe | invalid | unavailable | skipped
+STOW_UNTRACKED=""         # LINK targets Git does not track
+STOW_STATE="unknown"      # clean | pending | conflicts | unsafe | untracked | unverified | invalid | unavailable | skipped
 QUERY_FAILED=0            # a package query failed: state unknown, exit 1
 
 add_manual()   { PLAN_MANUAL+=("$*"); }
@@ -269,7 +270,17 @@ plan_stow() {
         [ -n "$STOW_CONFLICTS" ] || STOW_CONFLICTS="stow simulation failed: $(printf '%s' "$out" | tail -n 1)"
         add_blocker "Stow conflicts: move or remove the listed files yourself (never --adopt)"
     elif [ -n "$STOW_PENDING" ]; then
-        STOW_STATE="pending"
+        # Only files tracked by Git are ever linked: Stow would also link
+        # local, untracked or ignored files lying in the checkout.
+        if ! STOW_UNTRACKED=$(dot_untracked_files "$REPO" "$STOW_PENDING"); then
+            STOW_STATE="unverified"
+            add_blocker "cannot list the files tracked by Git in $REPO (git missing or not a Git checkout): only tracked files are ever linked"
+        elif [ -n "$STOW_UNTRACKED" ]; then
+            STOW_STATE="untracked"
+            add_blocker "Stow would link files that Git does not track (local, untracked or ignored): move them out of the repository, or commit them if they belong there"
+        else
+            STOW_STATE="pending"
+        fi
     else
         STOW_STATE="clean"
     fi
@@ -394,6 +405,13 @@ print_plan() {
             printf '   UNSAFE: Stow would do more than create links (nothing will be linked):\n'
             printf '%s\n' "$STOW_UNEXPECTED" | sed 's/^/     ! /'
             ;;
+        untracked)
+            printf '   UNTRACKED: Stow would link files Git does not track (nothing will be linked):\n'
+            printf '%s\n' "$STOW_UNTRACKED" | sed 's/^/     ! /'
+            ;;
+        unverified)
+            printf '   UNVERIFIED: the files tracked by Git are unknown (nothing will be linked)\n'
+            ;;
         invalid)
             printf '   INVALID repository .stowrc (nothing will be linked)\n'
             ;;
@@ -498,6 +516,11 @@ if [ "$skip_stow" -eq 0 ]; then
             log "stow: conflicts detected at apply time"
             printf '%s\n' "$STOW_CONFLICTS" | sed 's/^/  ! /' >&2
             dot_die "$EXIT_REFUSED" "Stow conflicts appeared; nothing was linked"
+            ;;
+        untracked|unverified)
+            log "stow: files not tracked by Git, or tracking unknown, at apply time ($STOW_STATE)"
+            printf '%s\n' "$STOW_UNTRACKED" | sed '/^$/d' | sed 's/^/  ! /' >&2
+            dot_die "$EXIT_REFUSED" "Stow would link files Git does not track (or tracking is unknown); nothing was linked"
             ;;
         unsafe|invalid)
             log "stow: unsafe or invalid Stow configuration at apply time ($STOW_STATE)"

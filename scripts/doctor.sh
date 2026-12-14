@@ -326,8 +326,15 @@ IGN
             dot_report FAIL "Stow conflicts ($(printf '%s\n' "$DOT_STOW_CONFLICTS" | sed '/^$/d' | wc -l | tr -d ' ')); bootstrap would refuse to link:"
             printf '%s\n' "$DOT_STOW_CONFLICTS" | sed '/^$/d' | sed 's/^/         - /'
         elif [ -n "$DOT_STOW_PENDING" ]; then
-            dot_report WARN "Not linked yet ($(printf '%s\n' "$DOT_STOW_PENDING" | wc -l | tr -d ' ')):"
-            printf '%s\n' "$DOT_STOW_PENDING" | sed 's/^/         - /'
+            if ! stow_untracked=$(dot_untracked_files "$REPO" "$DOT_STOW_PENDING"); then
+                dot_report FAIL "Cannot list the files tracked by Git in $REPO (git missing or not a Git checkout); bootstrap would refuse to link"
+            elif [ -n "$stow_untracked" ]; then
+                dot_report FAIL "Stow would link files Git does not track (local, untracked or ignored); bootstrap would refuse:"
+                printf '%s\n' "$stow_untracked" | sed 's/^/         - /'
+            else
+                dot_report WARN "Not linked yet ($(printf '%s\n' "$DOT_STOW_PENDING" | wc -l | tr -d ' ')):"
+                printf '%s\n' "$DOT_STOW_PENDING" | sed 's/^/         - /'
+            fi
         else
             dot_report OK "All dotfiles linked to this checkout"
         fi
