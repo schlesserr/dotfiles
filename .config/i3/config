@@ -3,11 +3,12 @@ set $mod Mod4
 
 font pango:FiraCode Nerd Font Mono 10
 
-# Screen lock policy: docs/lockscreen.md. xss-lock starts the same lock as
-# $mod+Shift+comma when the X screen saver activates (idle timeout set by the
-# X server, not here). --ignore-sleep: locking before suspend is done by
-# betterlockscreen@<user>.service, so xss-lock never starts a second locker.
-exec --no-startup-id xss-lock --ignore-sleep -- betterlockscreen -l dim
+# Screen lock policy: docs/lockscreen.md. Every lock (X screen saver idle
+# timeout, loginctl lock-session, $mod+Shift+comma, sleep) is started by one
+# xss-lock bound to this logind session; lockscreen.sh validates the session,
+# and its "locker" execs i3lock with the betterlockscreen look. The nagbar
+# shows when xss-lock cannot start or dies abnormally (no automatic lock).
+exec --no-startup-id ~/.config/i3/lockscreen.sh start || i3-nagbar -t error -m 'Screen lock is NOT active: xss-lock did not start or stopped. Run ~/.config/i3/lockscreen.sh check'
 
 # exec --no-startup-id nm-applet
 
@@ -113,7 +114,7 @@ bindsym $mod+Shift+c reload
 bindsym $mod+Shift+r restart
 bindsym $mod+Shift+e exec "i3-nagbar -t warning -m 'You pressed the exit shortcut. Do you really want to exit i3? This will end your X session.' -B 'Yes, exit i3' 'i3-msg exit'"
 bindsym $mod+Shift+period exec systemctl suspend
-bindsym $mod+Shift+comma exec betterlockscreen -l dim
+bindsym $mod+Shift+comma exec --no-startup-id ~/.config/i3/lockscreen.sh lock
 
 bindcode --release 107 exec --no-startup-id import ~/Pictures/$(date '+%Y-%m-%dT%H:%M:%S').png
 

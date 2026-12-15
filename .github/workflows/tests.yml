@@ -88,4 +88,4 @@ jobs:
         run: |
           command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
           shellcheck --version
-          shellcheck -x -S warning scripts/*.sh scripts/lib/common.sh tests/run.sh tests/test_*.sh tests/lib/assert.sh tests/mocks/mocks.sh
+          shellcheck -x -S warning scripts/*.sh scripts/lib/common.sh tests/run.sh tests/test_*.sh tests/lib/assert.sh tests/mocks/mocks.sh .config/i3/lockscreen.sh

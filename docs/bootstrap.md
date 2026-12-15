@@ -116,7 +116,7 @@ Legenda: **N** = executado nativamente; **M** = mocks/fixtures; **CI** = GitHub 
 | Bootstrap apply | M (sandbox) | M (sandbox) | idem; apply real pendente |
 | Stow | M (Stow real em HOME temporário) + V (15 links; não rastreado e nome ambíguo recusados) | M (simulando Darwin) + CI + N (conflitos no worktree detectados) | `tests/test_stow.sh` |
 | Vim (inicialização real, com e sem plugins) | N (Vim real em HOME temporário) + V (sem vim-plug, `ARCHLAB001`) | CI + N (suíte nativa) | `tests/test_vim.sh` |
-| Bloqueio de tela (i3: `xss-lock` + betterlockscreen) | N (`i3 -C` real, verificações estáticas) + P (inatividade, suspensão: manual após novo login) | n/a | `tests/test_lockscreen.sh` (no CI, `i3 -C` é pulado: o contêiner não tem i3); `docs/lockscreen.md` |
+| Bloqueio de tela (i3: `xss-lock` + `lockscreen.sh` + i3lock-color) | N (`i3 -C` real, paridade com o `lock()` do betterlockscreen instalado) + M (`lockscreen.sh` com fakes de `loginctl`, `pgrep`, `xss-lock`, `i3lock`) + P (comando equivalente validado; script pendente após novo login) | M + CI | `tests/test_lockscreen.sh` (no CI, `i3 -C` e a paridade são pulados: o contêiner não tem i3 nem betterlockscreen); `docs/lockscreen.md#validação` |
 | Instalador | N (recusa do disco real, só leitura) + M + V (`eb27391`, `99a4c97`: `ARCHLAB001`–`003`) | n/a | `tests/test_install_arch.sh`; LUKS e swap ativa em VM (`ARCHLAB003`); critérios em `docs/install-arch.md#liberar-o-apply` |
 | Segredos | N (`gitleaks`, padrões) | — | `tests/test_static.sh` |
 

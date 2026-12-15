@@ -278,6 +278,36 @@ Autorizada pelo usuário após a quinta auditoria. Altera apenas o cabeçalho e 
 
 Nova VM: não exigida (alteração exclusivamente textual).
 
+## Rodada 7 — bloqueio de tela centralizado no `xss-lock` (PR #2, relatada em 15/12/2026)
+
+Contexto: a configuração da D25 (`xss-lock --ignore-sleep -- betterlockscreen -l dim` + `betterlockscreen@<usuário>.service`) falhou no Arch físico. O serviço não tinha acesso ao Xorg sem `XAUTHORITY`, corrigido temporariamente por um drop-in local apontando para `/run/user/1000/lyxauth`. Além disso, ao suspender com a tela já bloqueada, o serviço falhava com `i3lock already running` (status 1). Política e decisões: `docs/lockscreen.md`, D26.
+
+### Manual — Arch físico (validação do usuário)
+
+Comando testado (iniciado manualmente, com `betterlockscreen@<usuário>.service` mascarado via `systemctl mask --runtime`): `xss-lock --verbose --session "$XDG_SESSION_ID" --transfer-sleep-lock -- i3lock --nofork --image="$HOME/.cache/betterlockscreen/current/lock_dim.png"`.
+
+| Verificação | Resultado |
+|---|---|
+| Associação explícita à sessão logind | aprovado |
+| Bloqueio via `loginctl lock-session` | aprovado |
+| Bloqueio via `xset s activate` | aprovado |
+| Inibidor `sleep`/`delay` do `xss-lock` | aprovado |
+| Suspensão com a tela desbloqueada | aprovado |
+| Suspensão com a tela previamente bloqueada | aprovado |
+| Desbloqueio e autenticação | aprovado |
+| Protetor de tela e DPMS mantidos em 600 s | aprovado |
+
+O script versionado (`.config/i3/lockscreen.sh`), com a aparência completa do betterlockscreen, o atalho via logind e a persistência após reboot **ainda não** foram validados presencialmente: ver os passos pendentes em `docs/lockscreen.md#validação`.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| `tests/test_lockscreen.sh` no Arch físico (com `i3 -C` e paridade com o `lock()` do betterlockscreen 4.4.0 instalado) | 154 verificações, 0 falhas; suíte completa: 9 arquivos, 1217 verificações, 0 falhas |
+| Testes de mutação (17 alterações no script e na configuração, em cópias descartáveis) | todas detectadas |
+| `lockscreen.sh check` no ambiente real (somente leitura: logind, `pgrep`, `i3lock --version`) | sessão `c1` validada, `i3lock-color`, imagem válida |
+| CI (Arch, macOS, ShellCheck com `lockscreen.sh`) | pendente: depende do push |
+
 ## Pendências consolidadas
 
 | Pendência | Tipo | Bloqueia a liberação do instalador? |
@@ -289,3 +319,4 @@ Nova VM: não exigida (alteração exclusivamente textual).
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
 | Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual | não |
+| Bloqueio de tela (PR #2): passos pendentes e migração de `docs/lockscreen.md` (novo login, aparência, inatividade real, suspensão, reboot), depois desabilitar `betterlockscreen@<usuário>.service` | manual | não |
