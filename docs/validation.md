@@ -306,7 +306,28 @@ O script versionado (`.config/i3/lockscreen.sh`), com a aparência completa do b
 | `tests/test_lockscreen.sh` no Arch físico (com `i3 -C` e paridade com o `lock()` do betterlockscreen 4.4.0 instalado) | 154 verificações, 0 falhas; suíte completa: 9 arquivos, 1217 verificações, 0 falhas |
 | Testes de mutação (17 alterações no script e na configuração, em cópias descartáveis) | todas detectadas |
 | `lockscreen.sh check` no ambiente real (somente leitura: logind, `pgrep`, `i3lock --version`) | sessão `c1` validada, `i3lock-color`, imagem válida |
-| CI (Arch, macOS, ShellCheck com `lockscreen.sh`) | pendente: depende do push |
+| CI (Arch, macOS, ShellCheck com `lockscreen.sh`), execução `49629130769` | aprovado: Arch, ShellCheck e macOS (o macOS na 2ª tentativa; a 1ª foi cancelada pelo GitHub sem obter runner, nenhum passo executado) |
+
+## Rodada 8 — auditoria independente de `ab10ec0` (PR #2, 15/12/2026)
+
+Achados H01 (falso sucesso do `locker` com um `i3lock` existente), H02 (`check` com saída 0 sem `xss-lock`), H03 (encerramento silencioso do `xss-lock` por sinal), M01 (`pgrep` não atômico no `start`), M02 (`lock-session` sem confirmação) e M03 (migração validada só depois do merge). Tratamento, limitações upstream e riscos residuais: `docs/lockscreen.md#auditoria-de-ab10ec0`.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| `tests/test_lockscreen.sh` no Arch físico (com `i3 -C`, paridade com o `lock()` do betterlockscreen 4.4.0 e disputa real de `flock`) | 281 verificações, 0 falhas |
+| Suíte completa (`tests/run.sh`) | 9 arquivos, 1344 verificações, 0 falhas |
+| Testes de mutação dirigidos aos achados (20 alterações, em cópias descartáveis) | todas detectadas; as que antes travariam o teste (sem `flock`, `stop` sem sinal, reinício sem limite) falham por tempo limite interno |
+| Mutações da rodada 7 ainda aplicáveis (12) | 11 detectadas; 1 equivalente (`-f` → `-e` na imagem: `-s` e a assinatura PNG já excluem diretório e FIFO) |
+| `i3 -C -c .config/i3/config` | aceito |
+| `lockscreen.sh preflight` no ambiente real (somente leitura) | saída 0; nota sobre o `xss-lock` temporário |
+| `lockscreen.sh check` no ambiente real (somente leitura) | saída 1: o `xss-lock` temporário não é supervisionado (o comportamento correto de H02); inibidor `sleep`/`delay` do PID dele reconhecido |
+| CI | pendente: depende do push |
+
+### Manual
+
+Pendente: validação pelo worktree antes do merge, passos 1 a 15 de `docs/lockscreen.md#validação-presencial-pelo-worktree-antes-do-merge-m03`; depois, a migração.
 
 ## Pendências consolidadas
 
@@ -319,4 +340,4 @@ O script versionado (`.config/i3/lockscreen.sh`), com a aparência completa do b
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
 | Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual | não |
-| Bloqueio de tela (PR #2): passos pendentes e migração de `docs/lockscreen.md` (novo login, aparência, inatividade real, suspensão, reboot), depois desabilitar `betterlockscreen@<usuário>.service` | manual | não |
+| Bloqueio de tela (PR #2): validação pelo worktree antes do merge (passos 1 a 15 de `docs/lockscreen.md`), depois a migração (novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | manual | não |

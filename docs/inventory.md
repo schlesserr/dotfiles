@@ -11,7 +11,7 @@ Inventário observado ≠ manifesto aprovado. Cada item abaixo indica o destino 
 
 | Item | Observação | Decisão |
 |---|---|---|
-| `xss-lock` | executado pelo i3 no startup, por `.config/i3/lockscreen.sh start`; ausente no levantamento de 12/12/2026, **instalado** desde então (`xss-lock 0.4.0-1`, conferido no Arch físico em 14/12/2026). Inicia o bloqueador em todos os eventos: inatividade, `loginctl lock-session`, atalho manual e suspensão (`docs/lockscreen.md`) | `desktop.txt` (obrigatório) |
+| `xss-lock` | executado pelo i3 no startup, por `.config/i3/lockscreen.sh start`; ausente no levantamento de 12/12/2026, **instalado** desde então (`xss-lock 0.4.0-1`, conferido no Arch físico em 14/12/2026). Inicia o bloqueador em todos os eventos: inatividade, `loginctl lock-session`, atalho manual e suspensão, supervisionado pelo script (que usa também `flock`/`logger` do `util-linux` e `busctl` do `systemd`, do grupo `base`) (`docs/lockscreen.md`) | `desktop.txt` (obrigatório) |
 | `imagemagick` (`import`) | atalho de screenshot do i3; instalado só como dependência | `desktop.txt` |
 | `psmisc` (`killall`) | `$refresh_i3status`; instalado só como dependência | `desktop.txt` |
 | `i3lock` | fornecido por `i3lock-color` (`2.13.c.5-3`, instalado como dependência AUR de `betterlockscreen` `4.4.0-1`). Desde a D26 é o bloqueador executado por `.config/i3/lockscreen.sh locker` (opções de tema do i3lock-color e `XSS_SLEEP_LOCK_FD`) | `aur.txt`: `i3lock-color` explícito, pois a config usa o pacote diretamente |

@@ -1,16 +1,21 @@
 #!/bin/bash
 # Screen lock policy (docs/lockscreen.md): the i3 config, and the behaviour
 # of .config/i3/lockscreen.sh against recording fakes of loginctl, pgrep,
-# xss-lock and i3lock. Nothing is locked and no real session is touched:
-# every command the script runs is a fake in the sandbox PATH. i3 -C only
-# parses a file. When betterlockscreen is installed, its own lock() runs in
-# the sandbox (fake i3lock, fake xset) to prove the same look.
+# busctl, flock, logger, sleep, xss-lock, i3lock and i3-nagbar. Nothing is
+# locked and no real session is touched: every command the script runs is a
+# fake in the sandbox PATH (the fake pgrep reads a process table fixture,
+# the fake sleep only advances a clock). i3 -C only parses a file. When
+# betterlockscreen is installed, its own lock() runs in the sandbox (fake
+# i3lock, fake xset) to prove the same look.
 
 . "$(dirname "$0")/lib/assert.sh"
 
 CONF="$T_REPO/.config/i3/config"
 LS="$T_REPO/.config/i3/lockscreen.sh"
 code=$(grep -v '^[[:space:]]*#' "$CONF")
+# Real tools for the test itself (the sandbox fakes sleep and flock).
+REAL_SLEEP=$(command -v sleep)
+REAL_FLOCK=$(command -v flock 2>/dev/null || true)
 
 # ================================================================ i3 config ===
 START_LINE="exec --no-startup-id ~/.config/i3/lockscreen.sh start || i3-nagbar -t error -m 'Screen lock is NOT active: xss-lock did not start or stopped. Run ~/.config/i3/lockscreen.sh check'"
@@ -46,67 +51,161 @@ assert_eq "#!/bin/bash" "$(head -n 1 "$LS")" "lockscreen.sh runs with bash"
 tracked=$(cd "$T_REPO" && git check-ignore -q .config/i3/lockscreen.sh; echo $?)
 assert_eq 1 "$tracked" "lockscreen.sh is not ignored by .gitignore (Stow links it)"
 ls_code=$(grep -v '^[[:space:]]*#' "$LS")
+XSS_LINE='xss-lock --verbose --session "$id" --transfer-sleep-lock -- "$SELF" locker 9>&- &'
 assert_eq 1 "$(printf '%s\n' "$ls_code" | grep -cE '^[[:space:]]*exec i3lock "\$\{LOCKER_ARGS\[@\]\}"$' || true)" "the locker replaces itself with i3lock (exec)"
-assert_eq 1 "$(printf '%s\n' "$ls_code" | grep -cE '^[[:space:]]*exec xss-lock --verbose --session "\$id" --transfer-sleep-lock -- "\$SELF" locker$' || true)" \
-    "start replaces itself with xss-lock (exec), explicit session, sleep lock handed to the locker"
-assert_eq "" "$(printf '%s\n' "$ls_code" | grep -nE 'XSS_SLEEP_LOCK_FD|[0-9]+[<>]&-|&[[:space:]]*$|disown|nohup|setsid' || true)" \
-    "the script never touches XSS_SLEEP_LOCK_FD nor backgrounds a process"
+assert_eq 1 "$(printf '%s\n' "$ls_code" | sed 's/^[[:space:]]*//' | grep -cxF -- "$XSS_LINE" || true)" \
+    "the supervisor runs xss-lock with the explicit session, the sleep lock handed to the locker, without the session lock descriptor"
+assert_eq "" "$(printf '%s\n' "$ls_code" | grep -n 'XSS_SLEEP_LOCK_FD' || true)" "the script never touches XSS_SLEEP_LOCK_FD"
+assert_eq "$XSS_LINE" "$(printf '%s\n' "$ls_code" | grep -E '[0-9]+[<>]&-|&[[:space:]]*$' | sed 's/^[[:space:]]*//')" \
+    "the only closed descriptor and the only background process: descriptor 9 of xss-lock, run by the supervisor"
+assert_eq "" "$(printf '%s\n' "$ls_code" | grep -nE '(^|[^[:alnum:]_-])(disown|nohup|setsid)([[:space:]]|$)' || true)" \
+    "nothing is detached from the supervisor"
 assert_eq "" "$(printf '%s\n' "$ls_code" | grep -nE '(^|[^[:alnum:]_-])(xset|systemctl|sudo|betterlockscreen)([[:space:]]|$)' || true)" \
     "the script changes no timer, unit or betterlockscreen state"
+locker_body=$(sed -n '/^cmd_locker() {/,/^}/p' "$LS" | grep -v '^[[:space:]]*#')
+assert_contains "$locker_body" 'exec i3lock' "cmd_locker found"
+assert_eq "" "$(printf '%s\n' "$locker_body" | grep -nE 'pgrep|running|child_i3lock|exit 0' || true)" \
+    "H01: the locker never takes an existing process for a lock (no process check, no exit 0)"
 
 # ----------------------------------------------------------------- fakes ---
 UIDN=$(id -u)
 
 fake() {
-    # fake NAME BODY -> executable in the sandbox PATH; BODY is bash.
+    # fake NAME BODY -> executable in $FAKE_DIR (default: the sandbox PATH);
+    # BODY is bash.
+    local dir="${FAKE_DIR:-$T_TMP/bin}"
     t_valid_name "$1" || t_abort "invalid fake name: '$1'"
-    t_within_sandbox "$T_TMP/bin/$1" || t_abort "fake outside the sandbox: $1"
-    printf '#!/bin/bash\nprintf "%%s %%s\\n" %q "$*" >> "$MOCK_LOG"\n%s\n' "$1" "$2" > "$T_TMP/bin/$1"
-    chmod 755 "$T_TMP/bin/$1"
+    t_within_sandbox "$dir/$1" || t_abort "fake outside the sandbox: $1"
+    printf '#!/bin/bash\nprintf "%%s %%s\\n" %q "$*" >> "$MOCK_LOG"\n%s\n' "$1" "$2" > "$dir/$1"
+    chmod 755 "$dir/$1"
 }
 
+SANDBOX=""
 setup() {
-    # Fresh sandbox, session c1 of this user, nothing running, valid image.
-    t_sandbox
-    export XDG_SESSION_ID=c1 DISPLAY=:0
-    unset XSS_SLEEP_LOCK_FD || true
-    # loginctl: show-session prints $MOCK_FIX/session-<id> (fails without it);
+    # Session c1 of this user, nothing running, valid image. The sandbox
+    # (t_sandbox: ~0.6 s) is created once; each scenario gets fresh state,
+    # fakes, PATH and environment.
+    if [ -z "$SANDBOX" ] || [ "$SANDBOX" != "$T_TMP" ]; then
+        t_sandbox
+        SANDBOX=$T_TMP
+        mkdir -p "$T_TMP/fakes"
+        FAKE_DIR="$T_TMP/fakes" make_fakes
+    fi
+    t_require_sandbox
+    t_rm "$MOCK_FIX" "$T_TMP/run" "$T_TMP/run-link" "$HOME/.cache" "$T_TMP/other-cache" "$T_TMP/sp ace"
+    mkdir -p "$MOCK_FIX"
+    : > "$MOCK_LOG"
+    cp -p "$T_TMP/fakes/"* "$T_TMP/bin/"
+    export PATH="$T_TMP/bin:$T_ORIG_PATH" XDG_CACHE_HOME="$HOME/.cache"
+    export XDG_SESSION_ID=c1 DISPLAY=:0 XDG_RUNTIME_DIR="$T_TMP/run" FAKE_REAL_SLEEP="$REAL_SLEEP"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+    unset XSS_SLEEP_LOCK_FD FAKE_LOCK_EXIT FAKE_PGREP_EXIT FAKE_BUSCTL_EXIT FAKE_FLOCK_EXIT \
+        FAKE_XSS_MODES FAKE_XSS_INHIBIT FAKE_I3LOCK_EXIT FAKE_I3LOCK_VERSION || true
+    session c1
+    : > "$MOCK_FIX/procs"
+    mkdir -p "$XDG_CACHE_HOME/betterlockscreen/current"
+    IMG="$XDG_CACHE_HOME/betterlockscreen/current/lock_dim.png"
+    printf '\211PNG\r\n\032\nrest-of-image' > "$IMG"
+    LOCKF="$XDG_RUNTIME_DIR/lockscreen-session-c1.lock"
+}
+
+make_fakes() {
+    # sleep: no wait, advances the clock of the process table.
+    fake sleep 'c=$(cat "$MOCK_FIX/clock" 2>/dev/null || echo 0); echo $((c + 1)) > "$MOCK_FIX/clock"'
+    # loginctl: show-session prints the -p properties of
+    # $MOCK_FIX/session-<id> (fails without it), --value only the values;
     # lock-session exits with $FAKE_LOCK_EXIT.
     fake loginctl '
 case "$1" in
-    show-session) f="$MOCK_FIX/session-$2"; [ -f "$f" ] || { echo "Failed to get session" >&2; exit 1; }; cat "$f" ;;
+    show-session)
+        f="$MOCK_FIX/session-$2"; shift 2
+        [ -f "$f" ] || { echo "Failed to get session" >&2; exit 1; }
+        props=" "; value=""
+        while [ $# -gt 0 ]; do
+            case "$1" in -p) props="$props$2 "; shift 2 ;; --value) value=1; shift ;; *) shift ;; esac
+        done
+        while IFS= read -r line; do
+            case "$props" in *" ${line%%=*} "*) ;; *) continue ;; esac
+            if [ -n "$value" ]; then printf "%s\n" "${line#*=}"; else printf "%s\n" "$line"; fi
+        done < "$f" ;;
     lock-session) exit "${FAKE_LOCK_EXIT:-0}" ;;
     *) exit 1 ;;
 esac'
-    # pgrep: filters $MOCK_FIX/procs ("uid<TAB>comm<TAB>cmdline") like
-    # procps: -u uid, -x exact comm, -f extended regex on the command line.
+    # pgrep: filters $MOCK_FIX/procs ("pid ppid uid comm from until cmdline",
+    # tab separated) like procps: -u uid, -P parent, -x exact comm, -a pid
+    # and command line. A process exists while from <= clock < until ("-":
+    # forever).
     fake pgrep '
 [ -n "${FAKE_PGREP_EXIT:-}" ] && exit "$FAKE_PGREP_EXIT"
-u=""; x=""; f=""
+u=""; P=""; x=""; a=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -u) u="$2"; shift 2 ;;
+        -P) P="$2"; shift 2 ;;
         -x) x=1; shift ;;
-        -f) f=1; shift ;;
+        -a) a=1; shift ;;
         --) shift; break ;;
+        -*) echo "fake pgrep: unsupported option $1" >&2; exit 2 ;;
         *) break ;;
     esac
 done
 pat="$1"; hit=1
+now=$(cat "$MOCK_FIX/clock" 2>/dev/null || echo 0)
 [ -f "$MOCK_FIX/procs" ] || exit 1
-while IFS="	" read -r pu pc pcmd; do
+while IFS="	" read -r pid ppid pu pc from until pcmd; do
     [ -z "$u" ] || [ "$pu" = "$u" ] || continue
-    if [ -n "$f" ]; then printf "%s\n" "$pcmd" | grep -Eq -- "$pat" || continue
-    elif [ -n "$x" ]; then [ "$pc" = "$pat" ] || continue
+    [ -z "$P" ] || [ "$ppid" = "$P" ] || continue
+    [ "$now" -ge "$from" ] || continue
+    [ "$until" = - ] || [ "$now" -lt "$until" ] || continue
+    if [ -n "$x" ]; then [ "$pc" = "$pat" ] || continue
     else case "$pc" in *"$pat"*) ;; *) continue ;; esac
     fi
+    if [ -n "$a" ]; then printf "%s %s\n" "$pid" "$pcmd"; else printf "%s\n" "$pid"; fi
     hit=0
 done < "$MOCK_FIX/procs"
 exit "$hit"'
-    # xss-lock and i3lock record argv, pid and the sleep lock descriptor.
+    # busctl: ListInhibitors as JSON, one entry per line of $MOCK_FIX/inhibitors.
+    fake busctl '
+[ -n "${FAKE_BUSCTL_EXIT:-}" ] && exit "$FAKE_BUSCTL_EXIT"
+printf "{\"type\":\"a(ssssuu)\",\"data\":[["
+sep=""
+if [ -f "$MOCK_FIX/inhibitors" ]; then
+    while IFS= read -r l; do printf "%s%s" "$sep" "$l"; sep=","; done < "$MOCK_FIX/inhibitors"
+fi
+printf "]]}\n"'
+    # flock -n FD: the lock of descriptor 9 is held by the pid in
+    # $MOCK_FIX/flock-holder while it lives (released when it dies, like the
+    # kernel); descriptor 8 only probes it.
+    fake flock '
+[ -n "${FAKE_FLOCK_EXIT:-}" ] && exit "$FAKE_FLOCK_EXIT"
+h="$MOCK_FIX/flock-holder"
+if [ -f "$h" ] && kill -0 "$(cat "$h")" 2>/dev/null; then exit 1; fi
+[ "$2" = 8 ] || printf "%s\n" "$PPID" > "$h"
+exit 0'
+    fake logger ':'
+    fake i3-nagbar ':'
+    # xss-lock records pid, argv and whether it inherited descriptor 9, then
+    # behaves as the n-th word of $FAKE_XSS_MODES (the last one repeats):
+    # exit:N, logout:N (the session disappears, exit N), kill (SIGKILL),
+    # block (waits for a signal). FAKE_XSS_INHIBIT=1 lists its sleep lock.
     fake xss-lock '
-{ printf "pid=%s\n" "$$"; for a in "$@"; do printf "arg=%s\n" "$a"; done; } > "$MOCK_FIX/xss-lock.call"
-exit "${FAKE_XSS_EXIT:-0}"'
+n=$(cat "$MOCK_FIX/xss-count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$MOCK_FIX/xss-count"
+{
+    printf "pid=%s\n" "$$"
+    if { : >&9; } 2>/dev/null; then echo "fd9=open"; else echo "fd9=closed"; fi
+    for a in "$@"; do printf "arg=%s\n" "$a"; done
+} > "$MOCK_FIX/xss-lock.call"
+[ -z "${FAKE_XSS_INHIBIT:-}" ] || printf "[\"sleep\",\"xss-lock\",\"Lock screen first\",\"delay\",%s,%s]\n" "$(id -u)" "$$" >> "$MOCK_FIX/inhibitors"
+mode=""; i=1
+for m in ${FAKE_XSS_MODES:-exit:0}; do mode=$m; [ "$i" -ge "$n" ] && break; i=$((i + 1)); done
+case "$mode" in
+    exit:*) exit "${mode#exit:}" ;;
+    logout:*) rm -f "$MOCK_FIX/session-$XDG_SESSION_ID"; exit "${mode#logout:}" ;;
+    kill) kill -KILL $$ ;;
+    block) exec "$FAKE_REAL_SLEEP" 30 ;;
+esac'
+    # i3lock records pid, argv and the sleep lock descriptor.
     fake i3lock '
 if [ "${1:-}" = "--version" ]; then
     printf "%s\n" "${FAKE_I3LOCK_VERSION:-i3lock: version 2.13.c.5 © 2010 Michael Stapelberg, © 2015 Cassandra Fox, © 2021 Raymond Li}" >&2
@@ -123,11 +222,6 @@ fi
     for a in "$@"; do printf "arg=%s\n" "$a"; done
 } > "$MOCK_FIX/i3lock.call"
 exit "${FAKE_I3LOCK_EXIT:-0}"'
-    session c1
-    : > "$MOCK_FIX/procs"
-    mkdir -p "$XDG_CACHE_HOME/betterlockscreen/current"
-    IMG="$XDG_CACHE_HOME/betterlockscreen/current/lock_dim.png"
-    printf '\211PNG\r\n\032\nrest-of-image' > "$IMG"
 }
 
 session() {
@@ -135,7 +229,7 @@ session() {
     local id="$1" kv
     shift
     {
-        printf 'Id=%s\nUser=%s\nType=x11\nClass=user\nRemote=no\nState=active\nDisplay=\n' "$id" "$UIDN"
+        printf 'Id=%s\nUser=%s\nType=x11\nClass=user\nRemote=no\nState=active\nDisplay=\nLockedHint=no\n' "$id" "$UIDN"
         for kv in "$@"; do printf '%s\n' "$kv"; done
     } > "$MOCK_FIX/session-$id.tmp"
     # Later KEY= lines replace earlier ones (last wins, as a real override).
@@ -145,8 +239,19 @@ session() {
 }
 
 proc() {
-    # proc COMM CMDLINE [UID] -> a running process for the pgrep fake.
-    printf '%s\t%s\t%s\n' "${3:-$UIDN}" "$1" "$2" >> "$MOCK_FIX/procs"
+    # proc PID PPID COMM CMDLINE [FROM [UNTIL [UID]]] -> process table entry
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "${7:-$UIDN}" "$3" "${5:-0}" "${6:--}" "$4" >> "$MOCK_FIX/procs"
+}
+
+inhibitor() {
+    # inhibitor PID [WHAT [MODE [UID]]] -> logind inhibitor entry
+    printf '["%s","xss-lock","Lock screen first","%s",%s,%s]\n' "${2:-sleep}" "${3:-delay}" "${4:-$UIDN}" "$1" >> "$MOCK_FIX/inhibitors"
+}
+
+supervisor_fixture() {
+    # supervisor_fixture PID -> PID holds the session lock (PID must live).
+    printf '%s\n' "$1" > "$LOCKF"
+    printf '%s\n' "$1" > "$MOCK_FIX/flock-holder"
 }
 
 args_of() {
@@ -160,10 +265,64 @@ run_ls() {
     RC=$?
 }
 
+count_of() {
+    # count_of PATTERN -> lines of the mock log matching PATTERN (ERE)
+    grep -cE -- "$1" "$MOCK_LOG" || true
+}
+
+wait_file() {
+    # wait_file FILE -> wait up to 5 s for FILE to be non-empty
+    local i=0
+    while [ ! -s "$1" ] && [ "$i" -lt 100 ]; do
+        "$REAL_SLEEP" 0.05
+        i=$((i + 1))
+    done
+}
+
+alive() {
+    kill -0 "$1" 2>/dev/null
+}
+
+reap() {
+    # reap PID [STEPS] -> REAPED: exit status of the background PID, or 124
+    # after STEPS x 0.05 s (default 200: 10 s), when it is killed. A
+    # supervisor that never ends fails the test instead of hanging it.
+    local i=0
+    while alive "$1" && [ "$i" -lt "${2:-200}" ]; do
+        "$REAL_SLEEP" 0.05
+        i=$((i + 1))
+    done
+    if alive "$1"; then
+        kill -KILL "$1" 2>/dev/null
+        wait "$1" 2>/dev/null
+        REAPED=124
+        return
+    fi
+    wait "$1"
+    REAPED=$?
+}
+
+run_start() {
+    # Like run_start, bounded to 20 s.
+    bash "$LS" start > "$T_TMP/start.out" 2>&1 &
+    reap $! 400
+    RC=$REAPED
+    OUT=$(cat "$T_TMP/start.out")
+}
+
+bg_start() {
+    # bg_start -> SUP: a supervisor running in the background ($SUP_OUT)
+    SUP_OUT="$T_TMP/sup.out"
+    bash "$LS" start > "$SUP_OUT" 2>&1 &
+    SUP=$!
+    wait_file "$MOCK_FIX/xss-lock.call"
+    XPID=$(sed -n 's/^pid=//p' "$MOCK_FIX/xss-lock.call")
+}
+
 # ================================================================= start ===
-setup
-run_ls start
-assert_eq 0 "$RC" "start: valid session -> runs xss-lock"
+setup; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "start: valid session -> runs xss-lock (logout ends it quietly)"
 assert_eq "--verbose
 --session
 c1
@@ -171,22 +330,20 @@ c1
 --
 $LS
 locker" "$(args_of "$MOCK_FIX/xss-lock.call")" "start: xss-lock --verbose --session c1 --transfer-sleep-lock -- <absolute script> locker"
+assert_eq "fd9=closed" "$(grep '^fd9=' "$MOCK_FIX/xss-lock.call")" "start: xss-lock (and so the locker) does not inherit the session lock descriptor"
 assert_contains "$(t_log)" "loginctl show-session c1 " "start: the session id is checked with logind"
-
-# exec: xss-lock keeps the pid of the shell that ran the script.
-setup
-pid=$(bash -c 'printf "%s" "$$"; exec bash "$1" start >/dev/null 2>&1' _ "$LS")
-assert_eq "pid=$pid" "$(sed -n 1p "$MOCK_FIX/xss-lock.call")" "start: xss-lock replaces the script process (exec, no fork)"
+assert_contains "$(t_log)" "flock -n 9" "start: takes the session lock"
 
 setup
-export XDG_SESSION_ID=18
+export XDG_SESSION_ID=18 FAKE_XSS_MODES="logout:1"
 session 18
-run_ls start
+run_start
 assert_contains "$(args_of "$MOCK_FIX/xss-lock.call")" "18" "start: the session id comes from XDG_SESSION_ID (not fixed to c1)"
+assert_file_absent "$LOCKF" "start: the lock file is per session (none for c1 when serving 18)"
 
 start_refused() {
     # start_refused DESCRIPTION EXPECTED-MESSAGE -> run start, expect refusal
-    run_ls start
+    run_start
     assert_eq 1 "$RC" "start refused: $1"
     assert_contains "$OUT" "$2" "start refused: $1 (reason printed)"
     assert_file_absent "$MOCK_FIX/xss-lock.call" "start refused: $1 (no xss-lock)"
@@ -217,22 +374,151 @@ setup; session c1 Display=:1
 start_refused "logind display differs from DISPLAY" "on display ':1', not ':0'"
 setup; unset DISPLAY
 start_refused "DISPLAY unset" "DISPLAY is not set"
-setup; proc xss-lock "xss-lock --session c1 -- i3lock -n"
-start_refused "an xss-lock of this user already runs" "already running"
 
-setup; session c1 Display=:0
-run_ls start
-assert_eq 0 "$RC" "start: logind display equal to DISPLAY is accepted"
-setup; session c1 State=online
-run_ls start
-assert_eq 0 "$RC" "start: session state online is accepted"
-setup; proc xss-lock "xss-lock -- i3lock" 4242
-run_ls start
-assert_eq 0 "$RC" "start: another user's xss-lock does not block this one"
+# M01: one supervisor per session, decided atomically by the session lock.
+setup; supervisor_fixture $$
+start_refused "M01: another start holds the session lock" "another lockscreen.sh start supervises session c1"
+setup; proc 200 1 xss-lock "xss-lock --verbose --session c1 --transfer-sleep-lock -- i3lock --nofork"
+start_refused "an xss-lock started elsewhere serves this session" "xss-lock 200 already runs (serving for session c1)"
+setup; proc 200 1 xss-lock "/usr/bin/xss-lock --session=c1 -- i3lock -n"
+start_refused "an xss-lock serves this session (--session=ID, absolute path)" "xss-lock 200 already runs (serving"
+setup; proc 200 1 xss-lock "xss-lock -- i3lock -n"
+start_refused "an xss-lock without --session (may serve this session)" "xss-lock 200 already runs (unknown"
+setup; export FAKE_PGREP_EXIT=3
+start_refused "pgrep fails" "pgrep failed"
+setup; unset XDG_RUNTIME_DIR
+start_refused "XDG_RUNTIME_DIR unset" "XDG_RUNTIME_DIR is not a private directory"
+setup; chmod 755 "$XDG_RUNTIME_DIR"; ln -s "$XDG_RUNTIME_DIR" "$T_TMP/run-link"; export XDG_RUNTIME_DIR="$T_TMP/run-link"
+start_refused "XDG_RUNTIME_DIR is a symlink" "XDG_RUNTIME_DIR is not a private directory"
 setup; t_restrict_path; rm -f "$T_TMP/bin/xss-lock"
-run_ls start
-assert_eq 1 "$RC" "start refused: xss-lock not installed"
-assert_contains "$OUT" "xss-lock not found" "start refused: xss-lock not installed (reason printed)"
+start_refused "xss-lock not installed" "xss-lock not found"
+setup; t_restrict_path; rm -f "$T_TMP/bin/flock"
+start_refused "flock not installed" "flock not found"
+
+setup; session c1 Display=:0; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "start: logind display equal to DISPLAY is accepted"
+setup; session c1 State=online; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "start: session state online is accepted"
+setup; proc 200 1 xss-lock "xss-lock --session c12 -- x"; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "start: an xss-lock of another session (c12, not c1) does not block this one"
+setup; proc 200 1 xss-lock "xss-lock -- i3lock" 0 - 4242; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "start: another user's xss-lock does not block this one"
+setup; printf '4242\n' > "$LOCKF"; printf '999999999\n' > "$MOCK_FIX/flock-holder"; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "start: a stale lock file (supervisor gone) does not block"
+
+# ========================================================= supervision (H03) ===
+setup; export FAKE_XSS_MODES="exit:0"
+run_start
+assert_eq 1 "$RC" "H03: xss-lock keeps ending with status 0 (SIGTERM/SIGINT/SIGHUP) -> gives up with 1 (i3 nagbar)"
+assert_eq 4 "$(cat "$MOCK_FIX/xss-count")" "H03: restarted 3 times, never more (no restart loop)"
+assert_contains "$OUT" "xss-lock ended unexpectedly (status 0) in session c1: restart 1 of 3" "H03: the unexpected exit is reported"
+assert_contains "$OUT" "after 3 restarts: giving up, screen lock NOT active" "H03: giving up is reported"
+assert_eq 4 "$(count_of '^logger -t lockscreen -p user.warning -- ')" "H03: each unexpected exit goes to the journal"
+assert_eq 0 "$(count_of '^loginctl lock-session')" "H03: unlocked when it ended (LockedHint=no) -> no new lock"
+
+setup; export FAKE_XSS_MODES="exit:0 logout:1"
+run_start
+assert_eq 0 "$RC" "H03: restart, then logout -> ends quietly (no nagbar)"
+assert_eq 2 "$(cat "$MOCK_FIX/xss-count")" "H03: one restart before the logout"
+assert_contains "$OUT" "with session c1: logout" "H03: logout recognised by logind (session gone)"
+
+setup; export FAKE_XSS_MODES="logout:1"
+run_start
+assert_eq 0 "$RC" "H03: end of the X session (status 1, session closed) -> quiet"
+assert_eq 1 "$(cat "$MOCK_FIX/xss-count")" "H03: no restart after logout"
+assert_eq 0 "$(count_of '^logger')" "H03: a logout is not reported as a failure"
+
+setup; export FAKE_XSS_MODES="kill logout:1"
+run_start
+assert_eq 2 "$(cat "$MOCK_FIX/xss-count")" "H03: xss-lock killed (SIGKILL) -> restarted"
+assert_contains "$OUT" "status 137" "H03: the status of the killed xss-lock is reported"
+
+setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_XSS_INHIBIT=1
+run_start
+assert_eq 1 "$(count_of '^loginctl lock-session c1')" "H03: ended while locked (its exit kills the locker) -> locks again through the new xss-lock"
+assert_contains "$OUT" "screen locked again" "H03: the new lock is reported"
+assert_contains "$(t_log)" "busctl --json=short call org.freedesktop.login1" "H03: waits for the new xss-lock's sleep lock before asking logind"
+
+setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_LOCK_EXIT=1
+run_start
+assert_contains "$OUT" "screen NOT locked again" "H03: a failed new lock is reported"
+
+# Stop on request: the supervisor ends xss-lock and itself, status 0.
+setup; export FAKE_XSS_MODES="block"
+bg_start
+if alive "$XPID"; then t_pass "supervisor: xss-lock runs (block)"; else t_fail "supervisor: xss-lock runs (block)"; fi
+assert_eq "$SUP" "$(cat "$LOCKF" 2>/dev/null)" "M01: the session lock file holds the supervisor pid"
+run_start
+assert_eq 1 "$RC" "M01: a second start while the supervisor runs is refused"
+assert_eq 1 "$(cat "$MOCK_FIX/xss-count")" "M01: still one xss-lock"
+# check against the live supervisor: the process table shows its xss-lock.
+proc "$XPID" "$SUP" xss-lock "xss-lock --verbose --session c1 --transfer-sleep-lock -- $LS locker"
+inhibitor "$XPID"
+run_ls check
+assert_eq 0 "$RC" "check: live supervisor, its xss-lock serving c1 with the sleep lock -> 0"
+run_ls stop
+assert_eq 0 "$RC" "stop: stops the supervisor"
+reap "$SUP"; sup_rc=$REAPED
+assert_eq 0 "$sup_rc" "stop: the supervisor ends with 0 (no nagbar)"
+if alive "$XPID"; then t_fail "stop: xss-lock is stopped with it"; kill "$XPID"; else t_pass "stop: xss-lock is stopped with it"; fi
+assert_contains "$(cat "$SUP_OUT")" "stopped (session c1)" "stop: reported by the supervisor"
+
+# SIGINT too (same trap), but a background job of a non-interactive shell
+# ignores SIGINT, so only the trap line proves it here.
+assert_eq 1 "$(printf '%s\n' "$ls_code" | grep -cxF -- "    trap 'STOP_REQUESTED=1' TERM INT HUP" || true)" \
+    "supervisor: SIGTERM, SIGINT and SIGHUP all mean stop"
+for sig in TERM HUP; do
+    setup; export FAKE_XSS_MODES="block"
+    bg_start
+    kill -"$sig" "$SUP"
+    reap "$SUP"; sup_rc=$REAPED
+    assert_eq 0 "$sup_rc" "supervisor: SIG$sig (logout, terminate-session) -> ends with 0"
+    if alive "$XPID"; then t_fail "supervisor: SIG$sig -> xss-lock not left unsupervised"; kill "$XPID"; else t_pass "supervisor: SIG$sig -> xss-lock not left unsupervised"; fi
+    assert_eq 1 "$(cat "$MOCK_FIX/xss-count")" "supervisor: SIG$sig -> no restart"
+done
+
+setup; export FAKE_XSS_MODES="block"
+bg_start
+kill -TERM "$XPID"
+i=0; while [ "$(cat "$MOCK_FIX/xss-count")" != 2 ] && [ "$i" -lt 100 ]; do "$REAL_SLEEP" 0.05; i=$((i + 1)); done
+assert_eq 2 "$(cat "$MOCK_FIX/xss-count")" "H03: SIGTERM to xss-lock itself (status 143 here) -> restarted"
+XPID2=$(sed -n 's/^pid=//p' "$MOCK_FIX/xss-lock.call")
+kill -TERM "$SUP"; reap "$SUP"
+if alive "$XPID2"; then kill "$XPID2"; fi
+
+setup
+run_ls stop
+assert_eq 1 "$RC" "stop: nothing to stop -> 1"
+assert_contains "$OUT" "no lockscreen.sh start supervises session c1" "stop: reported"
+
+# M01 with the real flock(1) (Linux): two concurrent starts, one xss-lock.
+if [ -n "$REAL_FLOCK" ]; then
+    setup; export FAKE_XSS_MODES="block"
+    printf '#!/bin/bash\nexec %q "$@"\n' "$REAL_FLOCK" > "$T_TMP/bin/flock"
+    bash "$LS" start > "$T_TMP/a.out" 2>&1 &
+    sa=$!
+    bash "$LS" start > "$T_TMP/b.out" 2>&1 &
+    sb=$!
+    wait_file "$MOCK_FIX/xss-lock.call"
+    "$REAL_SLEEP" 0.5
+    n_alive=0
+    for s in "$sa" "$sb"; do alive "$s" && n_alive=$((n_alive + 1)); done
+    assert_eq 1 "$n_alive" "M01 (real flock): of two concurrent starts, one supervises"
+    assert_eq 1 "$(cat "$MOCK_FIX/xss-count")" "M01 (real flock): exactly one xss-lock"
+    assert_contains "$(cat "$T_TMP/a.out" "$T_TMP/b.out")" "another lockscreen.sh start supervises session c1" "M01 (real flock): the other one is refused"
+    XPID=$(sed -n 's/^pid=//p' "$MOCK_FIX/xss-lock.call")
+    run_ls stop
+    assert_eq 0 "$RC" "stop (real flock): releases the session lock"
+    reap "$sa"; reap "$sb"
+    if alive "$XPID"; then t_fail "stop (real flock): xss-lock stopped"; kill "$XPID"; else t_pass "stop (real flock): xss-lock stopped"; fi
+else
+    printf '  skip flock not installed: real lock contention not run\n'
+fi
 
 # ================================================================ locker ===
 EXPECTED_LOOK="--color
@@ -376,19 +662,18 @@ run_ls locker
 assert_eq "--image=$T_TMP/sp ace/betterlockscreen/current/lock_dim.png" "$(args_of "$MOCK_FIX/i3lock.call" | head -n 1)" \
     "locker: image path with a space stays one argument"
 
-setup; proc i3lock "i3lock -n -i /x.png"
+# H01: an i3lock process is no proof of a lock (starting, exiting, another
+# display, no grab): the locker always runs its own i3lock.
+setup; proc 500 1 i3lock "i3lock -n -i /x.png"
 run_ls locker
-assert_eq 0 "$RC" "locker: another i3lock of this user -> exits 0 (screen already locked)"
-assert_file_absent "$MOCK_FIX/i3lock.call" "locker: no second i3lock"
-assert_contains "$OUT" "already running" "locker: duplicate refusal reported"
-setup; proc i3lock "i3lock -n" 4242
-run_ls locker
-assert_eq "--image=$IMG" "$(args_of "$MOCK_FIX/i3lock.call" | head -n 1)" "locker: another user's i3lock does not block the lock"
-setup; export FAKE_PGREP_EXIT=3
-run_ls locker
-assert_eq 0 "$RC" "locker: pgrep failure -> locks anyway (fail safe)"
-assert_eq "--image=$IMG" "$(args_of "$MOCK_FIX/i3lock.call" | head -n 1)" "locker: pgrep failure -> i3lock started"
-unset FAKE_PGREP_EXIT
+assert_eq 0 "$RC" "H01: another i3lock of this user -> the locker still runs i3lock"
+assert_eq "--image=$IMG" "$(args_of "$MOCK_FIX/i3lock.call" | head -n 1)" "H01: no false success from an existing i3lock"
+assert_not_contains "$OUT" "already running" "H01: no duplicate refusal"
+setup; proc 500 1 i3lock "i3lock -n"
+XSS_SLEEP_LOCK_FD=9 bash "$LS" locker 9>"$T_TMP/delay-lock" >/dev/null 2>&1
+assert_eq "fd=open" "$(grep '^fd=' "$MOCK_FIX/i3lock.call")" \
+    "H01: before sleep with another i3lock, the delay lock goes to the new i3lock (not released early)"
+assert_eq 0 "$(count_of '^pgrep')" "H01: the locker looks at no process"
 
 setup; export FAKE_I3LOCK_VERSION="i3lock: version 2.15 © 2010 Michael Stapelberg"
 run_ls locker
@@ -404,15 +689,49 @@ assert_eq 127 "$RC" "locker: i3lock not installed -> exit 127"
 assert_contains "$OUT" "screen NOT locked" "locker: i3lock not installed is reported"
 
 # ================================================================== lock ===
-setup; proc xss-lock "xss-lock --verbose --session c1 --transfer-sleep-lock -- $LS locker"
+XSS_CMD="xss-lock --verbose --session c1 --transfer-sleep-lock -- $LS locker"
+lock_setup() {
+    # xss-lock 200 serves c1.
+    setup
+    proc 200 1 xss-lock "$XSS_CMD"
+}
+
+# Confirmed: the locker (i3lock 300, child of xss-lock) forked its raise
+# child (i3lock 301), which i3lock does only after the grab.
+lock_setup; proc 300 200 i3lock "i3lock --nofork" 0; proc 301 300 i3lock "i3lock --nofork" 2
 run_ls lock
-assert_eq 0 "$RC" "lock: xss-lock serves the session -> asks logind"
+assert_eq 0 "$RC" "lock: xss-lock serves the session -> asks logind, locker confirmed"
 assert_contains "$(t_log)" "loginctl lock-session c1" "lock: loginctl lock-session <validated id>"
 assert_file_absent "$MOCK_FIX/i3lock.call" "lock: no direct i3lock (xss-lock starts the locker)"
+assert_eq 0 "$(count_of '^i3-nagbar')" "lock: confirmed -> no nagbar"
 
-setup; proc xss-lock "/usr/bin/xss-lock --session c1 -- i3lock -n"
+lock_setup; proc 300 200 i3lock "i3lock --nofork" 5; proc 301 300 i3lock "i3lock --nofork" 9
 run_ls lock
-assert_contains "$(t_log)" "loginctl lock-session c1" "lock: xss-lock started by absolute path is recognised"
+assert_eq 0 "$RC" "M02: locker and grab confirmed a few steps later -> 0"
+
+lock_setup; proc 300 200 i3lock "i3lock --nofork" 0 4
+run_ls lock
+assert_eq 1 "$RC" "M02: the locker exits before the grab (no raise child) -> 1"
+assert_contains "$(t_log)" "i3-nagbar -t warning" "M02: failure signalled by a nagbar"
+assert_contains "$OUT" "exited before it grabbed the keyboard" "M02: reason reported"
+assert_file_absent "$MOCK_FIX/i3lock.call" "M02: no second locker after a failed grab"
+
+lock_setup; proc 300 200 i3lock "i3lock --nofork" 0
+run_ls lock
+assert_eq 1 "$RC" "M02: the locker never confirms its grab -> 1"
+assert_contains "$OUT" "did not confirm its keyboard grab within 15 s" "M02: unconfirmed lock reported"
+assert_contains "$(t_log)" "i3-nagbar -t warning" "M02: unconfirmed lock signalled by a nagbar"
+
+lock_setup; session c1 LockedHint=yes
+run_ls lock
+assert_eq "--image=$IMG" "$(args_of "$MOCK_FIX/i3lock.call" | head -n 1)" \
+    "M02: LockedHint=yes without a locker is no proof -> locks directly"
+assert_contains "$OUT" "started no locker within 3 s" "M02: missing locker reported"
+
+lock_setup; proc 500 1 i3lock "i3lock -n"
+run_ls lock
+assert_eq "--image=$IMG" "$(args_of "$MOCK_FIX/i3lock.call" | head -n 1)" \
+    "M02/H01: an i3lock outside xss-lock is no proof -> locks directly"
 
 lock_direct() {
     # lock_direct DESCRIPTION -> lock ran the locker itself
@@ -424,35 +743,104 @@ lock_direct() {
 setup
 lock_direct "no xss-lock"
 assert_eq "" "$(grep 'lock-session' "$MOCK_LOG" || true)" "lock, no xss-lock: logind not asked"
-setup; proc xss-lock "xss-lock --session c12 -- x"
+setup; proc 200 1 xss-lock "xss-lock --session c12 -- x"
 lock_direct "xss-lock of another session (c12 is not c1)"
-setup; proc xss-lock "xss-lock --session c1 -- x" 4242
+setup; proc 200 1 xss-lock "xss-lock --session c1 -- x" 0 - 4242
 lock_direct "xss-lock of another user"
-setup; proc xss-lock "xss-lock --session c1 -- x"; export FAKE_LOCK_EXIT=1
+lock_setup; proc 201 1 xss-lock "xss-lock --session c1 -- y"
+lock_direct "two xss-lock serve the session"
+lock_setup; proc 201 1 xss-lock "xss-lock -- y"
+lock_direct "an xss-lock without --session also runs"
+lock_setup; export FAKE_LOCK_EXIT=1
 lock_direct "loginctl lock-session fails"
 unset FAKE_LOCK_EXIT
 setup; unset XDG_SESSION_ID
 lock_direct "no session id"
-setup; proc xss-lock "xss-lock --session c1 -- x"; proc i3lock "i3lock -n"; export FAKE_LOCK_EXIT=1
-run_ls lock
-assert_file_absent "$MOCK_FIX/i3lock.call" "lock: fallback still refuses a second i3lock"
-unset FAKE_LOCK_EXIT
 
-# ========================================================== check, usage ===
-setup; proc xss-lock "xss-lock --session c1 -- x"
+setup; export FAKE_I3LOCK_EXIT=1
+run_ls lock
+assert_eq 1 "$RC" "M02: direct lock, i3lock fails (no grab) -> 1"
+assert_contains "$(t_log)" "i3-nagbar -t error" "M02: failed direct lock signalled by a nagbar"
+assert_contains "$OUT" "i3lock exited with status 1" "M02: the i3lock status is reported"
+unset FAKE_I3LOCK_EXIT
+
+# ========================================================== check (H02) ===
+check_setup() {
+    # A supervisor (this test process, alive) holds c1; its xss-lock 200
+    # serves c1 and holds the sleep delay lock.
+    setup
+    supervisor_fixture $$
+    proc 200 $$ xss-lock "$XSS_CMD"
+    inhibitor 200
+}
+check_setup
 run_ls check
-assert_eq 0 "$RC" "check: everything valid -> 0"
-assert_contains "$OUT" "session:  c1" "check: shows the session"
-assert_contains "$OUT" "xss-lock: running for session c1" "check: shows xss-lock"
-assert_contains "$OUT" "image:    $IMG" "check: shows the image"
+assert_eq 0 "$RC" "check: supervised xss-lock with its sleep lock -> 0"
+assert_contains "$OUT" "ok   supervisor lockscreen.sh start, pid $$" "check: shows the supervisor"
+assert_contains "$OUT" "ok   xss-lock 200 serves session c1 under the supervisor" "check: shows xss-lock"
+assert_contains "$OUT" "ok   xss-lock 200 holds the sleep delay lock" "check: shows the sleep lock"
+assert_contains "$OUT" "ok   image $IMG" "check: shows the image"
+assert_not_contains "$OUT" "FAIL" "check: no failure line"
 assert_file_absent "$MOCK_FIX/i3lock.call" "check: never locks"
 assert_file_absent "$MOCK_FIX/xss-lock.call" "check: never starts xss-lock"
 assert_eq "" "$(grep 'lock-session' "$MOCK_LOG" || true)" "check: never asks logind to lock"
-setup; rm -f "$IMG"; unset XDG_SESSION_ID
-run_ls check
-assert_eq 1 "$RC" "check: invalid session or image -> 1"
-assert_contains "$OUT" "session:  INVALID" "check: reports the invalid session"
-assert_contains "$OUT" "black background" "check: reports the missing image"
+
+check_fails() {
+    # check_fails DESCRIPTION EXPECTED-LINE
+    run_ls check
+    assert_eq 1 "$RC" "H02 check: $1 -> 1"
+    assert_contains "$OUT" "$2" "H02 check: $1 (reported)"
+}
+setup
+check_fails "no xss-lock at all" "NOT protected: no xss-lock serves session c1"
+setup; proc 200 1 xss-lock "$XSS_CMD"; inhibitor 200
+check_fails "xss-lock without supervisor (started by hand)" "not supervised"
+check_setup; : > "$MOCK_FIX/inhibitors"
+check_fails "no sleep delay lock" "holds no sleep delay lock"
+check_setup; : > "$MOCK_FIX/inhibitors"; inhibitor 201
+check_fails "sleep lock of another process" "holds no sleep delay lock"
+check_setup; : > "$MOCK_FIX/inhibitors"; inhibitor 200 shutdown
+check_fails "inhibitor of shutdown, not sleep" "holds no sleep delay lock"
+check_setup; : > "$MOCK_FIX/inhibitors"; inhibitor 200 sleep block
+check_fails "inhibitor in block mode, not delay" "holds no sleep delay lock"
+check_setup; : > "$MOCK_FIX/inhibitors"; inhibitor 200 sleep delay 4242
+check_fails "inhibitor of another uid" "holds no sleep delay lock"
+check_setup; export FAKE_BUSCTL_EXIT=1
+check_fails "logind not reachable" "holds no sleep delay lock"
+check_setup; proc 201 1 xss-lock "xss-lock -- other"
+check_fails "a second xss-lock may serve the session" "xss-lock 201 also runs (unknown"
+setup; supervisor_fixture $$; proc 200 1 xss-lock "$XSS_CMD"; inhibitor 200
+check_fails "the serving xss-lock is not the supervisor's child" "not supervised"
+check_setup; printf '999999999\n' > "$MOCK_FIX/flock-holder"
+check_fails "lock file left by a dead supervisor" "no lockscreen.sh start supervises session c1"
+check_setup; export FAKE_PGREP_EXIT=3
+check_fails "pgrep fails" "NOT verified: pgrep failed"
+check_setup; rm -f "$IMG"
+check_fails "image missing" "black background"
+check_setup; unset XDG_SESSION_ID
+check_fails "invalid session" "NOT protected: no valid session"
+
+# ============================================================== preflight ===
+setup
+run_ls preflight
+assert_eq 0 "$RC" "preflight: installation ready, nothing running -> 0"
+assert_contains "$OUT" "does not prove that this session is protected" "preflight: says it is no protection check"
+assert_file_absent "$MOCK_FIX/xss-lock.call" "preflight: never starts xss-lock"
+assert_file_absent "$MOCK_FIX/i3lock.call" "preflight: never locks"
+setup; proc 200 1 xss-lock "xss-lock --verbose --session c1 -- i3lock"
+run_ls preflight
+assert_eq 0 "$RC" "preflight: an xss-lock started by hand is a note, not an installation failure"
+assert_contains "$OUT" "note xss-lock 200 already runs (serving for session c1): start refuses until it stops" "preflight: the conflict with start is noted"
+setup; unset XDG_SESSION_ID
+run_ls preflight
+assert_eq 1 "$RC" "preflight: invalid session -> 1"
+setup; rm -f "$IMG"
+run_ls preflight
+assert_eq 1 "$RC" "preflight: image missing -> 1"
+setup; t_restrict_path; rm -f "$T_TMP/bin/flock"
+run_ls preflight
+assert_eq 1 "$RC" "preflight: flock missing -> 1"
+assert_contains "$OUT" "FAIL flock NOT INSTALLED" "preflight: missing tool named"
 
 setup
 run_ls

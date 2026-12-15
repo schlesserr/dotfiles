@@ -207,7 +207,7 @@ t_sandbox() {
 # reach the network, touch a hardware key or lock the screen is here.
 T_DEFAULT_MOCKS="uname sudo pacman yay makepkg brew systemctl loginctl curl wget ssh ssh-add ssh-agent ssh-keygen scp ykman fido2-token gpg ping nc rex git
 lsblk findmnt swapon blkid sgdisk sfdisk fdisk parted wipefs dd mkfs.fat mkfs.ext4 mkfs.btrfs mkswap mount umount pacstrap genfstab arch-chroot partprobe udevadm hwclock efibootmgr grub-install cryptsetup timedatectl reflector visudo podman fc-list
-i3lock i3lock-color xss-lock betterlockscreen xset i3-nagbar"
+i3lock i3lock-color xss-lock betterlockscreen xset i3-nagbar busctl logger"
 
 t_mock_default() {
     local c
