@@ -374,31 +374,68 @@ cmd_locker() {
 STOP_REQUESTED=""
 
 relock() {
-    # relock ID XPID: the previous xss-lock ended while the screen was
-    # locked (its exit kills the locker). Lock again through the new
-    # xss-lock XPID once it is up. xss-lock exposes no readiness signal: its
-    # sleep delay lock shows that it reached logind; the session proxy
-    # follows within milliseconds (an event before it aborts xss-lock 0.4.0).
+    # relock ID XPID: lock again through the new xss-lock XPID and log only
+    # what confirm_lock proves. Called when the previous xss-lock ended
+    # without LockedHint=no. That hint proves no lock: xss-lock sets it
+    # when it starts the locker (before any grab, even when the spawn
+    # fails) and clears it only when it sees the locker end, so it stays
+    # yes after a locker that was still grabbing, or from an older
+    # xss-lock. This may therefore lock a screen that was not locked: the
+    # safe side. xss-lock exposes no readiness signal: its sleep delay lock
+    # shows that it reached logind, and the session proxy follows within
+    # milliseconds (a lock event before it aborts xss-lock 0.4.0). Without
+    # that lock, nothing is asked of logind.
     local i=0
-    while [ "$i" -lt "$READY_TRIES" ] && [ -z "$STOP_REQUESTED" ]; do
-        has_sleep_inhibitor "$2" && break
+    while ! has_sleep_inhibitor "$2"; do
+        [ -z "$STOP_REQUESTED" ] || return 0
         i=$((i + 1))
+        if [ "$i" -ge "$READY_TRIES" ]; then
+            log "xss-lock $2 shows no sleep delay lock within 5 s (not ready, or logind not answering): screen NOT locked again in session $1"
+            return 1
+        fi
         sleep 0.2
     done
     [ -z "$STOP_REQUESTED" ] || return 0
     sleep 1
-    if loginctl lock-session "$1"; then
-        log "screen locked again (session $1)"
-    else
+    if ! loginctl lock-session "$1"; then
         log "loginctl lock-session $1 failed after the restart: screen NOT locked again"
+        return 1
     fi
+    confirm_lock "$2"
+    case $? in
+        0) log "screen locked again in session $1 (the locker grabbed the keyboard)" ;;
+        1) log "xss-lock $2 started no locker within 3 s: screen NOT locked again in session $1" ;;
+        2) log "the new locker exited before it grabbed the keyboard: screen NOT confirmed locked in session $1 (an i3lock left by the old xss-lock may still hold it)" ;;
+        *) log "the new locker did not confirm its keyboard grab within 15 s: the screen may NOT be locked in session $1" ;;
+    esac
+}
+
+session_gone() {
+    # session_gone ID -> 0 when logind proves that session ID ended: it is
+    # closing, or a session list it returned lacks it. 1 while it exists,
+    # 2 when logind cannot tell (no answer, or listed but unreadable).
+    local state list sid
+    if state=$(loginctl show-session "$1" -p State --value 2>/dev/null); then
+        case "$state" in
+            closing) return 0 ;;
+            '') return 2 ;;
+            *) return 1 ;;
+        esac
+    fi
+    list=$(loginctl list-sessions --no-legend 2>/dev/null) || return 2
+    while read -r sid _; do
+        [ "$sid" != "$1" ] || return 2
+    done <<EOF
+$list
+EOF
+    return 0
 }
 
 supervise() {
     # supervise ID: run xss-lock for session ID, restart it after an
     # unexpected exit at most MAX_RESTARTS times, stop quietly at logout or
     # on request. Exit 1 (the i3 nagbar) when giving up.
-    local id="$1" restarts=0 status xpid again=""
+    local id="$1" restarts=0 status xpid hint again=""
 
     trap 'STOP_REQUESTED=1' TERM INT HUP
     while :; do
@@ -418,20 +455,26 @@ supervise() {
         fi
         # xss-lock ended by itself: SIGTERM/SIGINT/SIGHUP (status 0, the
         # locker killed), a crash, or the end of the X session (status 1).
+        # Lock again unless logind says no locker of it was running.
+        hint=$(locked_hint "$id")
         again=""
-        [ "$(locked_hint "$id")" != yes ] || again=1
+        [ "$hint" = no ] || again=1
         sleep 2
         [ -z "$STOP_REQUESTED" ] || exit 0
-        if ! session_id >/dev/null 2>&1; then
-            err "xss-lock ended (status $status) with session $id: logout"
-            exit 0
-        fi
+        # Only a proven end of the session is a logout; when logind cannot
+        # tell, the exit counts as unexpected (bounded by MAX_RESTARTS).
+        session_gone "$id"
+        case $? in
+            0) err "xss-lock ended (status $status) with session $id: logout"
+               exit 0 ;;
+            2) log "xss-lock ended (status $status) and logind cannot tell whether session $id still exists: not taken for a logout" ;;
+        esac
         if [ "$restarts" -ge "$MAX_RESTARTS" ]; then
             log "xss-lock ended (status $status) after $MAX_RESTARTS restarts: giving up, screen lock NOT active in session $id"
             exit 1
         fi
         restarts=$((restarts + 1))
-        log "xss-lock ended unexpectedly (status $status) in session $id: restart $restarts of $MAX_RESTARTS${again:+, locking again}"
+        log "xss-lock ended unexpectedly (status $status) in session $id: restart $restarts of $MAX_RESTARTS${again:+, LockedHint ${hint:-unknown}: locking again}"
     done
 }
 
@@ -477,16 +520,23 @@ EOF
 cmd_stop() {
     local id sup i=0
     id=$(session_id) || exit 1
-    if ! sup=$(supervisor_pid "$id"); then
-        err "no lockscreen.sh start supervises session $id"
-        exit 1
-    fi
+    sup=$(supervisor_pid "$id")
+    case $? in
+        0) ;;
+        1) err "no lockscreen.sh start supervises session $id"; exit 1 ;;
+        *) err "cannot probe the session lock of session $id: nothing stopped"; exit 1 ;;
+    esac
     kill -TERM "$sup" || exit 1
+    # Stopped only once the lock is seen free; a failed probe proves nothing.
     while [ "$i" -lt "$STOP_TRIES" ]; do
-        if ! supervisor_pid "$id" >/dev/null; then
-            err "stopped: session $id has no automatic screen lock now"
-            exit 0
-        fi
+        supervisor_pid "$id" >/dev/null
+        case $? in
+            0) ;;
+            1) err "stopped: session $id has no automatic screen lock now"
+               exit 0 ;;
+            *) err "cannot probe the session lock of session $id after SIGTERM to $sup: stop NOT confirmed"
+               exit 1 ;;
+        esac
         i=$((i + 1))
         sleep 0.2
     done
@@ -639,13 +689,12 @@ cmd_check() {
         say FAIL "NOT protected: no valid session"
         return 1
     fi
-    if sup=$(supervisor_pid "$id"); then
-        say ok "supervisor lockscreen.sh start, pid $sup"
-    else
-        say FAIL "no lockscreen.sh start supervises session $id"
-        sup=""
-        rc=1
-    fi
+    sup=$(supervisor_pid "$id")
+    case $? in
+        0) say ok "supervisor lockscreen.sh start, pid $sup" ;;
+        1) say FAIL "no lockscreen.sh start supervises session $id"; sup=""; rc=1 ;;
+        *) say FAIL "cannot probe the session lock: supervisor unknown"; sup=""; rc=1 ;;
+    esac
     if ! found=$(xss_locks "$id"); then
         say FAIL "NOT verified: pgrep failed"
         return 1

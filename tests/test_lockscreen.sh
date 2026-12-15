@@ -101,7 +101,7 @@ setup() {
     mkdir -p "$XDG_RUNTIME_DIR"
     chmod 700 "$XDG_RUNTIME_DIR"
     unset XSS_SLEEP_LOCK_FD FAKE_LOCK_EXIT FAKE_PGREP_EXIT FAKE_BUSCTL_EXIT FAKE_FLOCK_EXIT \
-        FAKE_XSS_MODES FAKE_XSS_INHIBIT FAKE_I3LOCK_EXIT FAKE_I3LOCK_VERSION || true
+        FAKE_XSS_MODES FAKE_XSS_INHIBIT FAKE_XSS_LOCKER FAKE_I3LOCK_EXIT FAKE_I3LOCK_VERSION || true
     session c1
     : > "$MOCK_FIX/procs"
     mkdir -p "$XDG_CACHE_HOME/betterlockscreen/current"
@@ -115,12 +115,20 @@ make_fakes() {
     fake sleep 'c=$(cat "$MOCK_FIX/clock" 2>/dev/null || echo 0); echo $((c + 1)) > "$MOCK_FIX/clock"'
     # loginctl: show-session prints the -p properties of
     # $MOCK_FIX/session-<id> (fails without it), --value only the values;
-    # lock-session exits with $FAKE_LOCK_EXIT.
+    # list-sessions lists the fixtures; lock-session exits with
+    # $FAKE_LOCK_EXIT. Everything fails while $MOCK_FIX/logind-down exists.
     fake loginctl '
+[ ! -f "$MOCK_FIX/logind-down" ] || { echo "Failed to connect to bus" >&2; exit 1; }
 case "$1" in
+    list-sessions)
+        for f in "$MOCK_FIX"/session-*; do
+            [ -f "$f" ] && printf " %s %s user seat0 tty1 active no -\n" "${f##*/session-}" "$(id -u)"
+        done
+        exit 0 ;;
     show-session)
         f="$MOCK_FIX/session-$2"; shift 2
         [ -f "$f" ] || { echo "Failed to get session" >&2; exit 1; }
+        ! grep -q "^Unreadable=" "$f" || { echo "Connection timed out" >&2; exit 1; }
         props=" "; value=""
         while [ $# -gt 0 ]; do
             case "$1" in -p) props="$props$2 "; shift 2 ;; --value) value=1; shift ;; *) shift ;; esac
@@ -176,32 +184,54 @@ fi
 printf "]]}\n"'
     # flock -n FD: the lock of descriptor 9 is held by the pid in
     # $MOCK_FIX/flock-holder while it lives (released when it dies, like the
-    # kernel); descriptor 8 only probes it.
+    # kernel); descriptor 8 only probes it. Once the holder is gone,
+    # $MOCK_FIX/flock-error makes it fail (checked last: a holder writes it
+    # before it exits).
     fake flock '
 [ -n "${FAKE_FLOCK_EXIT:-}" ] && exit "$FAKE_FLOCK_EXIT"
 h="$MOCK_FIX/flock-holder"
 if [ -f "$h" ] && kill -0 "$(cat "$h")" 2>/dev/null; then exit 1; fi
+[ ! -f "$MOCK_FIX/flock-error" ] || exit 2
 [ "$2" = 8 ] || printf "%s\n" "$PPID" > "$h"
 exit 0'
     fake logger ':'
     fake i3-nagbar ':'
     # xss-lock records pid, argv and whether it inherited descriptor 9, then
     # behaves as the n-th word of $FAKE_XSS_MODES (the last one repeats):
-    # exit:N, logout:N (the session disappears, exit N), kill (SIGKILL),
-    # block (waits for a signal). FAKE_XSS_INHIBIT=1 lists its sleep lock.
+    # exit:N, logout:N (the session disappears, exit N), closing:N (the
+    # session goes closing, exit N), logind:N (logind stops answering until
+    # the next xss-lock, exit N), unreadable:N (logind lists the session
+    # but show-session fails, exit N), kill (SIGKILL), block (waits for a
+    # signal). FAKE_XSS_LOCKER puts what a lock event would start in the
+    # process table: grab (i3lock and its raise child), nograb (i3lock that
+    # never grabs), exit (i3lock that exits within a few clock ticks).
+    # FAKE_XSS_INHIBIT=1 then lists its sleep lock.
     fake xss-lock '
 n=$(cat "$MOCK_FIX/xss-count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$MOCK_FIX/xss-count"
+rm -f "$MOCK_FIX/logind-down"
 {
     printf "pid=%s\n" "$$"
     if { : >&9; } 2>/dev/null; then echo "fd9=open"; else echo "fd9=closed"; fi
     for a in "$@"; do printf "arg=%s\n" "$a"; done
 } > "$MOCK_FIX/xss-lock.call"
+c=$(cat "$MOCK_FIX/clock" 2>/dev/null || echo 0); l=$((900000 + n))
+case "${FAKE_XSS_LOCKER:-}" in
+    grab) printf "%s\t%s\t%s\ti3lock\t0\t-\ti3lock\n%s\t%s\t%s\ti3lock\t0\t-\ti3lock\n" \
+              "$l" "$$" "$(id -u)" "$((l + 1000))" "$l" "$(id -u)" >> "$MOCK_FIX/procs" ;;
+    nograb) printf "%s\t%s\t%s\ti3lock\t0\t-\ti3lock\n" "$l" "$$" "$(id -u)" >> "$MOCK_FIX/procs" ;;
+    exit) printf "%s\t%s\t%s\ti3lock\t0\t%s\ti3lock\n" "$l" "$$" "$(id -u)" "$((c + 6))" >> "$MOCK_FIX/procs" ;;
+esac
 [ -z "${FAKE_XSS_INHIBIT:-}" ] || printf "[\"sleep\",\"xss-lock\",\"Lock screen first\",\"delay\",%s,%s]\n" "$(id -u)" "$$" >> "$MOCK_FIX/inhibitors"
 mode=""; i=1
 for m in ${FAKE_XSS_MODES:-exit:0}; do mode=$m; [ "$i" -ge "$n" ] && break; i=$((i + 1)); done
 case "$mode" in
     exit:*) exit "${mode#exit:}" ;;
     logout:*) rm -f "$MOCK_FIX/session-$XDG_SESSION_ID"; exit "${mode#logout:}" ;;
+    closing:*) f="$MOCK_FIX/session-$XDG_SESSION_ID"
+               { grep -v "^State=" "$f"; echo State=closing; } > "$f.new"; mv "$f.new" "$f"
+               exit "${mode#closing:}" ;;
+    logind:*) : > "$MOCK_FIX/logind-down"; exit "${mode#logind:}" ;;
+    unreadable:*) echo Unreadable=1 >> "$MOCK_FIX/session-$XDG_SESSION_ID"; exit "${mode#unreadable:}" ;;
     kill) kill -KILL $$ ;;
     block) exec "$FAKE_REAL_SLEEP" 30 ;;
 esac'
@@ -303,7 +333,7 @@ reap() {
 }
 
 run_start() {
-    # Like run_start, bounded to 20 s.
+    # start in the background, bounded to 20 s -> RC, OUT
     bash "$LS" start > "$T_TMP/start.out" 2>&1 &
     reap $! 400
     RC=$REAPED
@@ -438,15 +468,69 @@ run_start
 assert_eq 2 "$(cat "$MOCK_FIX/xss-count")" "H03: xss-lock killed (SIGKILL) -> restarted"
 assert_contains "$OUT" "status 137" "H03: the status of the killed xss-lock is reported"
 
-setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_XSS_INHIBIT=1
+setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_XSS_INHIBIT=1 FAKE_XSS_LOCKER=grab
 run_start
 assert_eq 1 "$(count_of '^loginctl lock-session c1')" "H03: ended while locked (its exit kills the locker) -> locks again through the new xss-lock"
-assert_contains "$OUT" "screen locked again" "H03: the new lock is reported"
+assert_contains "$OUT" "LockedHint yes: locking again" "H04: the restart says why it locks again (the hint, not a proof)"
+assert_contains "$OUT" "screen locked again in session c1 (the locker grabbed the keyboard)" "H04: locked again only once the grab is confirmed"
 assert_contains "$(t_log)" "busctl --json=short call org.freedesktop.login1" "H03: waits for the new xss-lock's sleep lock before asking logind"
 
-setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_LOCK_EXIT=1
+# H04: lock-session succeeding proves nothing; each confirm_lock outcome is
+# reported as such, never as "locked again".
+relock_case() {
+    # relock_case LOCKER-MODE EXPECTED DESCRIPTION
+    setup; session c1 LockedHint=yes
+    export FAKE_XSS_MODES="exit:0 logout:1" FAKE_XSS_INHIBIT=1
+    if [ -n "$1" ]; then export FAKE_XSS_LOCKER="$1"; fi
+    run_start
+    assert_eq 0 "$RC" "H04 $3: the supervisor carries on (logout ends it)"
+    assert_eq 1 "$(count_of '^loginctl lock-session c1')" "H04 $3: logind was asked once"
+    assert_contains "$OUT" "$2" "H04 $3: reported"
+    assert_not_contains "$OUT" "screen locked again in" "H04 $3: not reported as locked again"
+}
+relock_case "" "started no locker within 3 s: screen NOT locked again" "no locker started"
+relock_case exit "exited before it grabbed the keyboard: screen NOT confirmed locked" "locker exits before the grab"
+relock_case nograb "did not confirm its keyboard grab within 15 s: the screen may NOT be locked" "grab never confirmed"
+
+setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_XSS_LOCKER=grab
 run_start
-assert_contains "$OUT" "screen NOT locked again" "H03: a failed new lock is reported"
+assert_eq 0 "$(count_of '^loginctl lock-session')" "H04: new xss-lock never shows its sleep delay lock -> logind is not asked to lock"
+assert_contains "$OUT" "no sleep delay lock within 5 s (not ready, or logind not answering): screen NOT locked again" "H04: the timeout is reported as not locked"
+assert_eq 25 "$(count_of '^busctl ')" "H04: the readiness wait is bounded (5 s in 0.2 s steps)"
+
+setup; session c1 LockedHint=yes; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_LOCK_EXIT=1 FAKE_XSS_INHIBIT=1
+run_start
+assert_contains "$OUT" "lock-session c1 failed after the restart: screen NOT locked again" "H03: a failed new lock is reported"
+
+setup; session c1 LockedHint=no; export FAKE_XSS_MODES="exit:0 logout:1" FAKE_XSS_INHIBIT=1 FAKE_XSS_LOCKER=grab
+run_start
+assert_eq 0 "$(count_of '^loginctl lock-session')" "H04: LockedHint=no after the exit (no locker of it running) -> no new lock"
+assert_not_contains "$OUT" "locking again" "H04: LockedHint=no -> the restart announces no new lock"
+
+# M04: only a proven end of the session is a logout.
+setup; export FAKE_XSS_MODES="closing:1"
+run_start
+assert_eq 0 "$RC" "M04: session closing after the exit -> logout, quiet"
+assert_eq 1 "$(cat "$MOCK_FIX/xss-count")" "M04: session closing -> no restart"
+assert_contains "$OUT" "with session c1: logout" "M04: closing session reported as logout"
+
+setup; export FAKE_XSS_MODES="logind:1"
+run_start
+assert_eq 1 "$RC" "M04: logind never answers after the exits -> not a logout: gives up with 1 (nagbar)"
+assert_eq 4 "$(cat "$MOCK_FIX/xss-count")" "M04: logind unreachable -> restarts, bounded (3)"
+assert_contains "$OUT" "logind cannot tell whether session c1 still exists: not taken for a logout" "M04: the unknown state is reported"
+assert_not_contains "$OUT" "with session c1: logout" "M04: a failed logind query is never called a logout"
+
+setup; export FAKE_XSS_MODES="unreadable:1"
+run_start
+assert_eq 1 "$RC" "M04: logind lists the session but cannot read it -> not a logout: gives up with 1"
+assert_contains "$OUT" "logind cannot tell whether session c1 still exists" "M04: listed but unreadable reported as unknown"
+
+setup; export FAKE_XSS_MODES="logind:1 logout:1"
+run_start
+assert_eq 0 "$RC" "M04: logind briefly unreachable, then the session ends -> logout after one restart"
+assert_eq 2 "$(cat "$MOCK_FIX/xss-count")" "M04: one restart while logind could not tell"
+assert_contains "$OUT" "LockedHint unknown: locking again" "M04/H04: hint unknown (logind down) -> tries to lock again, the safe side"
 
 # Stop on request: the supervisor ends xss-lock and itself, status 0.
 setup; export FAKE_XSS_MODES="block"
@@ -495,6 +579,35 @@ setup
 run_ls stop
 assert_eq 1 "$RC" "stop: nothing to stop -> 1"
 assert_contains "$OUT" "no lockscreen.sh start supervises session c1" "stop: reported"
+
+# M05: an error probing the session lock is neither "no supervisor" nor
+# "stopped".
+setup; printf '4242\n' > "$LOCKF"; export FAKE_FLOCK_EXIT=2
+run_ls stop
+assert_eq 1 "$RC" "M05: the session lock cannot be probed -> stop fails"
+assert_contains "$OUT" "cannot probe the session lock of session c1: nothing stopped" "M05: probe error reported as such"
+assert_not_contains "$OUT" "no lockscreen.sh start supervises" "M05: probe error is not taken for an absent supervisor"
+run_ls check
+assert_contains "$OUT" "cannot probe the session lock: supervisor unknown" "M05: check reports the probe error too"
+
+setup; printf 'x\n' > "$LOCKF"; printf '%s\n' "$$" > "$MOCK_FIX/flock-holder"
+run_ls stop
+assert_eq 1 "$RC" "M05: lock held but its pid unreadable -> stop fails"
+assert_contains "$OUT" "cannot probe the session lock" "M05: invalid pid reported as a probe error"
+
+setup
+# A holder that, on SIGTERM, leaves the lock unprobeable and exits; the
+# test waits until its trap is set.
+bash -c 'trap ": > \"$1\"; exit 0" TERM; echo up > "$3"; while :; do "$2" 0.05; done' \
+    _ "$MOCK_FIX/flock-error" "$REAL_SLEEP" "$MOCK_FIX/holder-up" &
+holder=$!
+wait_file "$MOCK_FIX/holder-up"
+supervisor_fixture "$holder"
+run_ls stop
+assert_eq 1 "$RC" "M05: probe fails after SIGTERM -> stop is not reported as done"
+assert_contains "$OUT" "after SIGTERM to $holder: stop NOT confirmed" "M05: unconfirmed stop reported"
+assert_not_contains "$OUT" "stopped:" "M05: no success message"
+reap "$holder"
 
 # M01 with the real flock(1) (Linux): two concurrent starts, one xss-lock.
 if [ -n "$REAL_FLOCK" ]; then

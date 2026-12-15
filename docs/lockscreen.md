@@ -1,6 +1,6 @@
 # Política de bloqueio de tela (Arch, i3)
 
-Escopo: sessão X com i3 no Arch. O macOS não é afetado. Decisão: D26 em `docs/ARCHITECTURE.md`, que substitui a D25. Os achados da auditoria independente do commit `ab10ec0` (H01 a H03, M01 a M03) estão tratados nas seções indicadas em [Auditoria](#auditoria-de-ab10ec0).
+Escopo: sessão X com i3 no Arch. O macOS não é afetado. Decisão: D26 em `docs/ARCHITECTURE.md`, que substitui a D25. Os achados das auditorias independentes dos commits `ab10ec0` (H01 a H03, M01 a M03) e `12525bd` (H04, M04, M05) estão tratados nas seções indicadas em [Auditorias](#auditorias).
 
 Versões conferidas no Arch físico em 15/12/2026: `xss-lock 0.4.0-1` (fork `wavexx/xss-lock`), `i3lock-color 2.13.c.5-3` (fornece `/usr/bin/i3lock`), `betterlockscreen 4.4.0-1`, `i3-wm 4.25.1-1`, `systemd 262`. O script usa também `flock` e `logger` (`util-linux`) e `busctl` (`systemd`), todos do grupo `base`.
 
@@ -46,7 +46,7 @@ Versionado, vinculado pelo Stow em `~/.config/i3/lockscreen.sh`. Subcomandos:
 | Subcomando | Quem chama | O que faz |
 |---|---|---|
 | `start` | i3, no login | valida a sessão, toma a trava da sessão e supervisiona `xss-lock --verbose --session <id> --transfer-sleep-lock -- <script> locker` |
-| `stop` | usuário | encerra de propósito o supervisor da sessão e o seu `xss-lock`; sai 0 quando a trava da sessão foi liberada |
+| `stop` | usuário | encerra de propósito o supervisor da sessão e o seu `xss-lock`; sai 0 só quando vê a trava da sessão livre. Ausência de supervisor e erro ao consultar a trava são mensagens distintas, ambas com saída 1 ([M05](#parada-pedida-m05)) |
 | `locker` | `xss-lock` | faz `exec i3lock <aparência do betterlockscreen> --nofork` |
 | `lock` | atalho manual | `loginctl lock-session <id>` quando exatamente um `xss-lock` serve a sessão, e confirma o *grab* do bloqueador; senão bloqueia diretamente e confere a saída do `i3lock` |
 | `check` | usuário | verificação **operacional**: sai 0 só se a sessão está protegida agora (supervisor, um `xss-lock` filho dele servindo a sessão, inibidor `sleep`/`delay` desse processo, aparência completa). Não bloqueia, não inicia nada |
@@ -89,16 +89,59 @@ O `xss-lock` 0.4.0 sai com **0** em SIGTERM, SIGINT e SIGHUP (e antes mata o blo
 
 | Situação | Como é reconhecida | O que o supervisor faz |
 |---|---|---|
-| Logout (fim do X, sessão encerrando) | depois que o `xss-lock` sai, espera 2 s e a validação da sessão falha (`State` diferente de `active`/`online`, ou sessão inexistente) | sai com 0, em silêncio |
+| Logout (fim do X, sessão encerrando) | depois que o `xss-lock` sai, espera 2 s e o logind **comprova** o fim: `State=closing`, ou uma lista de sessões obtida com sucesso não contém o id ([M04](#logout-comprovado-m04)) | sai com 0, em silêncio |
+| O logind não responde ou não consegue ler a sessão | `show-session` falha e `list-sessions` falha ou ainda lista o id | registra "logind cannot tell … not taken for a logout" e trata como encerramento inesperado (conta no limite de 3) |
 | Encerramento pedido: `lockscreen.sh stop`, `loginctl terminate-session`, SIGTERM/SIGINT/SIGHUP ao supervisor | o *trap* do supervisor | envia SIGTERM ao `xss-lock` (nenhum fica sem supervisão), espera e sai com 0 |
 | `xss-lock` encerrado inesperadamente (sinal, crash, `pkill`) com a sessão ativa | a sessão continua válida | registra no journal e reinicia o `xss-lock`, no máximo **3 vezes por sessão** |
 | 4º encerramento inesperado | contador | registra "giving up", sai com 1: o i3 mostra o nagbar |
-| O `xss-lock` encerrado mantinha a tela bloqueada | `LockedHint=yes` ficou no logind (o `xss-lock` não o limpa ao sair) | depois de reiniciar, bloqueia de novo via `loginctl lock-session` |
+| O `xss-lock` encerrado podia estar com a tela bloqueada | `LockedHint` diferente de `no` (`yes`, ou desconhecido porque o logind não respondeu) | depois de reiniciar, pede novo bloqueio e registra só o que a confirmação comprova ([H04](#novo-bloqueio-depois-do-reinício-h04)) |
 
 - **Sem reinício infinito:** o limite é fixo (3). Um `xss-lock` que falha logo ao iniciar (X ausente, outro protetor de tela registrado) esgota o limite em segundos e o nagbar aparece.
 - **Registro:** cada reinício, a desistência e o novo bloqueio vão para o journal (`journalctl -t lockscreen`) e para o stderr do i3. Um reinício bem-sucedido não abre nagbar: a sessão volta a estar protegida em cerca de 2 s.
-- **Novo bloqueio depois de reiniciar:** o `xss-lock` não expõe quando está pronto. O supervisor espera o inibidor `sleep`/`delay` do novo processo aparecer no logind (até 5 s), mais 1 s, e então pede `lock-session`. O proxy da sessão do `xss-lock` é criado logo depois do inibidor, em milissegundos; um evento antes disso acionaria o `assert` (ver [Corridas](#condições-de-corrida)), e esse novo encerramento seria tratado como os demais.
+- **Novo bloqueio depois de reiniciar:** ver [H04](#novo-bloqueio-depois-do-reinício-h04).
 - **Por que reiniciar em vez de só avisar:** o encerramento por sinal desbloqueia a tela (o `xss-lock` mata o bloqueador) e deixa a sessão sem bloqueio automático. Reiniciar e bloquear de novo fecha os dois efeitos; o limite evita lutar contra um encerramento deliberado. Para desligar de propósito, use `lockscreen.sh stop`, que nunca reinicia.
+
+### Novo bloqueio depois do reinício (H04)
+
+**O que o `LockedHint` prova depois que o `xss-lock` sai** (código do fork `wavexx`, `wavexx.c`):
+- o `xss-lock` marca `yes` a cada evento de bloqueio (inatividade, `Lock`, `PrepareForSleep`) logo depois de pedir o início do bloqueador: antes de qualquer *grab*, mesmo quando o bloqueador já rodava e mesmo quando a criação do processo falhou;
+- marca `no` só quando vê o bloqueador terminar. Ao sair por SIGTERM/SIGINT/SIGHUP ele manda SIGTERM ao bloqueador e encerra o laço sem esperar essa saída; num SIGKILL ou crash nem isso. Nos dois casos o `yes` fica;
+- um `xss-lock` novo não zera o valor ao iniciar: um `yes` deixado por um anterior continua até o próximo bloqueador terminar.
+
+Portanto `LockedHint=yes` depois da saída indica "havia um bloqueador iniciado (ou tentado) cujo fim o `xss-lock` não viu", não "a tela estava bloqueada". `no` indica que nenhum bloqueador dele estava em execução. O supervisor usa o valor só para decidir **tentar** de novo: bloqueia quando ele não é `no` (inclusive quando o logind não respondeu). O erro possível é bloquear uma tela que não estava bloqueada, o lado seguro; a mensagem diz "LockedHint yes: locking again" (ou "unknown"), nunca "estava bloqueada".
+
+**Como o novo bloqueio é pedido e registrado:**
+
+| Etapa | Resultado | Registro (journal `-t lockscreen`) |
+|---|---|---|
+| Espera o inibidor `sleep`/`delay` do novo `xss-lock` (até 5 s) | não apareceu (não pronto, ou logind sem resposta) | "shows no sleep delay lock within 5 s … screen NOT locked again"; **nenhum** `lock-session` é pedido |
+| 1 s depois do inibidor, `loginctl lock-session` | falhou | "lock-session … failed after the restart: screen NOT locked again" |
+| Confirmação pelo filho `raise_loop` do `i3lock` (a mesma do [bloqueio manual](#bloqueio-manual-e-confirmação-m02)) | *grab* confirmado | "screen locked again in session … (the locker grabbed the keyboard)" |
+| | nenhum bloqueador em 3 s | "started no locker within 3 s: screen NOT locked again" |
+| | o bloqueador saiu antes do *grab* | "screen NOT confirmed locked … (an i3lock left by the old xss-lock may still hold it)": depois de um SIGKILL, o `i3lock` antigo continua órfão com o *grab*, e o novo não consegue capturar; o script não tem como distinguir esse caso de uma falha |
+| | sem confirmação em 15 s | "the screen may NOT be locked" |
+
+O supervisor não bloqueia diretamente nem abre nagbar nesses casos: ele continua supervisionando o novo `xss-lock` (os próximos eventos de inatividade e suspensão funcionam), e quem volta à máquina vê a tela desbloqueada e o motivo no journal.
+
+### Logout comprovado (M04)
+
+Depois que o `xss-lock` sai, só um fim comprovado da sessão encerra o supervisor em silêncio:
+- `loginctl show-session <id> -p State` responde `closing`; ou
+- `show-session` falha **e** `loginctl list-sessions` responde com sucesso sem o id.
+
+Qualquer outra resposta (`State` vazio, `list-sessions` com falha, id ainda listado mas ilegível) é "o logind não sabe dizer". O supervisor registra isso e trata como encerramento inesperado: reinicia dentro do limite de 3 e, se o logind continuar sem resposta, sai com 1 (nagbar, se ainda houver X). Antes, qualquer falha da validação completa da sessão era tomada por logout, inclusive uma falha temporária do D-Bus.
+
+### Parada pedida (M05)
+
+`stop` distingue os três resultados da consulta à trava da sessão (`flock -n` no descritor 8 e leitura do PID):
+
+| Consulta | Antes do SIGTERM | Depois do SIGTERM |
+|---|---|---|
+| trava ocupada, PID legível | envia SIGTERM ao PID | continua esperando (até 5 s); depois, "still holds", saída 1 |
+| trava livre | "no lockscreen.sh start supervises", saída 1 | "stopped", saída **0** |
+| erro (diretório, `flock` ou PID inválido) | "cannot probe the session lock … nothing stopped", saída 1 | "stop NOT confirmed", saída 1 |
+
+`check` mostra a mesma distinção ("cannot probe the session lock: supervisor unknown").
 
 ## Bloqueador
 
@@ -223,10 +266,10 @@ Comportamento do `xss-lock` 0.4.0 (código) com `locker` = `exec i3lock`, sob o 
 | logind `Unlock` (`loginctl unlock-session`) | SIGTERM ao bloqueador | o `i3lock` termina: **desbloqueia sem senha**. Mesmo comportamento da configuração original do i3. Exige poder sobre a sessão no logind (o próprio usuário ou root), que já pode matar o `i3lock` diretamente |
 | `PrepareForSleep(true)` | inicia o bloqueador com `XSS_SLEEP_LOCK_FD`, fecha a própria cópia do descritor | suspende depois de a tela estar desenhada |
 | `PrepareForSleep(false)` | obtém um novo *delay lock* | — |
-| SIGTERM, SIGINT ou **SIGHUP** ao `xss-lock` | SIGTERM ao bloqueador e sai com 0 | desbloqueia; o supervisor reinicia o `xss-lock` e, se a tela estava bloqueada, bloqueia de novo em cerca de 3 a 4 s. O manual descreve SIGHUP como "reinicia o protetor de tela"; no 0.4.0 SIGHUP encerra o `xss-lock`. Não use a receita do manual `killall -HUP xss-lock` |
-| SIGKILL ou falha de asserção no `xss-lock` | não toca no bloqueador (que continua, órfão) | o supervisor reinicia o `xss-lock`; se `LockedHint=yes`, pede um bloqueio, cujo `i3lock` não obtém o *grab* enquanto o órfão bloqueia e sai |
+| SIGTERM, SIGINT ou **SIGHUP** ao `xss-lock` | SIGTERM ao bloqueador e sai com 0 | desbloqueia; o supervisor reinicia o `xss-lock` e, com `LockedHint` diferente de `no`, pede novo bloqueio em cerca de 3 a 4 s e registra o resultado confirmado ([H04](#novo-bloqueio-depois-do-reinício-h04)). O manual descreve SIGHUP como "reinicia o protetor de tela"; no 0.4.0 SIGHUP encerra o `xss-lock`. Não use a receita do manual `killall -HUP xss-lock` |
+| SIGKILL ou falha de asserção no `xss-lock` | não toca no bloqueador (que continua, órfão) | o supervisor reinicia o `xss-lock`; com `LockedHint=yes`, pede um bloqueio, cujo `i3lock` não obtém o *grab* enquanto o órfão bloqueia e sai; o journal diz "NOT confirmed locked", sem afirmar que a tela está aberta |
 | SIGTERM, SIGINT ou SIGHUP ao supervisor (`stop`, `terminate-session`) | recebe SIGTERM do supervisor | encerramento pedido: sem reinício, sem nagbar |
-| Fim da sessão X | sai com 1 ("X connection lost") | o supervisor vê a sessão encerrando e sai com 0 |
+| Fim da sessão X | sai com 1 ("X connection lost") | o supervisor confirma no logind o fim da sessão e sai com 0; sem confirmação, trata como inesperado ([M04](#logout-comprovado-m04)) |
 | Bloqueador termina (desbloqueio, erro, sinal) | `LockedHint=no`; registra saída anormal | — |
 | SIGTERM entregue ao `locker` antes do `exec` (janela de milissegundos) | — | o script morre sem bloquear; só ocorre num desbloqueio forçado, que pediria desbloqueio de qualquer forma |
 
@@ -239,6 +282,7 @@ Comportamento do `xss-lock` 0.4.0 (código) com `locker` = `exec i3lock`, sob o 
 | Opção rejeitada por uma versão futura do `i3lock-color` | o `i3lock` sai imediatamente | teste de paridade com o `lock()` do betterlockscreen instalado; no bloqueio manual, nagbar; repetir `tests/run.sh` e o bloqueio manual depois de atualizar `i3lock-color` ou `betterlockscreen` |
 | `xss-lock` ausente, sessão inválida, outro supervisor ou `xss-lock` para a sessão, script não vinculado | nagbar no login | `preflight`/`check`; `lock` ainda bloqueia diretamente |
 | `xss-lock` encerrado inesperadamente | journal; nagbar só depois de 3 reinícios | supervisor ([H03](#supervisão-h03)) |
+| Novo bloqueio depois do reinício não confirmado | journal ("NOT locked again", "NOT confirmed locked", "may NOT be locked") | nenhuma automática; o próximo evento bloqueia normalmente ([H04](#novo-bloqueio-depois-do-reinício-h04)) |
 | Supervisor morto por SIGKILL | nenhum imediato; `check` reprova (sem supervisor) | o `xss-lock` continua protegendo, sem supervisão até o próximo login |
 
 ## Condições de corrida
@@ -246,11 +290,14 @@ Comportamento do `xss-lock` 0.4.0 (código) com `locker` = `exec i3lock`, sob o 
 - **Início da sessão e reinício.** O `xss-lock` obtém a sessão do logind de forma assíncrona. Um evento que chegue antes disso (suspensão nos primeiros milissegundos) aciona o `assert` e o derruba; o supervisor o reinicia. No novo bloqueio depois de um reinício, o supervisor espera o inibidor e mais 1 s antes do `lock-session`.
 - **Trava da sessão** é atômica entre supervisores (`flock`). A busca por `xss-lock` iniciados fora do script não é atômica: um `xss-lock` manual iniciado no mesmo instante que `start` pode coexistir. Os dois receberiam os mesmos eventos; os dois bloqueadores disputariam o *grab* e um sairia com 1.
 - **Sinal ao supervisor no instante em que ele volta a esperar o `xss-lock`.** Se SIGTERM chegar entre a verificação do pedido de parada e o `wait`, o supervisor só nota na próxima saída do `xss-lock`. A janela é de microssegundos; um segundo `stop` resolve.
+- **logind sem resposta logo depois da saída do `xss-lock`.** Não é tomado por logout ([M04](#logout-comprovado-m04)); se o logind voltar, o reinício seguinte já vê o estado real.
 - **Logout lento.** Se o logind ainda mostrar a sessão `active` 2 s depois de o X cair, o supervisor tenta reiniciar o `xss-lock`, que falha sem X; esgota os 3 reinícios e sai com 1, e o nagbar não aparece porque não há X. Sem efeito visível, só linhas no journal.
 - **Suspensão lenta para desenhar.** Se o `i3lock` levar mais que `InhibitDelayMaxSec` (5 s) para mapear a janela, o logind suspende mesmo assim. O bloqueio termina ao retomar, mas o conteúdo da tela pode aparecer por um instante. Não observado; com a imagem em cache o mapeamento é imediato.
 - **Bloqueio manual e desbloqueio rápido.** Se o usuário desbloquear antes da confirmação do *grab* (menos de um segundo, na prática impossível com senha), o aviso "saiu antes do *grab*" é falso.
 
-## Auditoria de `ab10ec0`
+## Auditorias
+
+### `ab10ec0`
 
 | Achado | Natureza | Tratamento |
 |---|---|---|
@@ -261,6 +308,16 @@ Comportamento do `xss-lock` 0.4.0 (código) com `locker` = `exec i3lock`, sob o 
 | M02: `lock-session` com sucesso não prova bloqueio | limitação do logind (o sinal não tem resposta) e do `xss-lock` (`LockedHint` antes do *grab*) | confirmação pelo filho `raise_loop` do `i3lock` e nagbar ([M02](#bloqueio-manual-e-confirmação-m02)) |
 | M03: migração validada só depois do merge | defeito do procedimento | [validação pelo worktree antes do merge](#validação-presencial-pelo-worktree-antes-do-merge-m03) |
 
+### `12525bd`
+
+H01, H02, M01, M02 e M03 aprovados; ajustes na supervisão (H03):
+
+| Achado | Natureza | Tratamento |
+|---|---|---|
+| H04: o novo bloqueio era registrado como feito só porque `lock-session` saiu com 0; era pedido mesmo quando a espera pelo inibidor expirava; `LockedHint` tratado como prova | defeito nosso; o `LockedHint` e a ausência de sinal de prontidão são limitações do `xss-lock` | confirmação pelo `raise_loop`, nenhum pedido sem o inibidor, `LockedHint` documentado e usado só como gatilho ([H04](#novo-bloqueio-depois-do-reinício-h04)) |
+| M04: qualquer falha de `session_id` depois da saída era logout | defeito nosso | fim comprovado (`closing` ou ausência numa lista bem-sucedida); falha de consulta conta como encerramento inesperado ([M04](#logout-comprovado-m04)) |
+| M05: erro ao consultar a trava contava como supervisor parado | defeito nosso | três resultados distintos em `stop` e `check` ([M05](#parada-pedida-m05)) |
+
 Limitações que permanecem por serem do `xss-lock`, do `i3lock` ou do logind estão em [Riscos residuais](#riscos-residuais), com a justificativa.
 
 ## Validação
@@ -269,7 +326,10 @@ Limitações que permanecem por serem do `xss-lock`, do `i3lock` ou do logind es
 - linhas do i3: `start` uma vez por sessão (sem `exec_always`), nagbar, atalho manual via `lock`, papel de parede pelo betterlockscreen, suspensão preservada, nenhum `xss-lock`/`i3lock`/`betterlockscreen -l` direto, nenhum `xset`;
 - estático: `exec i3lock` único; a única linha em segundo plano e o único descritor fechado são os do `xss-lock` no supervisor; nada de `XSS_SLEEP_LOCK_FD`, `nohup`, `setsid` ou `disown`; o `locker` não consulta processos (H01); o *trap* cobre TERM, INT e HUP;
 - `start`: argumentos exatos, id de `XDG_SESSION_ID`, trava por sessão, descritor 9 não herdado pelo `xss-lock`, 12 recusas de sessão, recusas por outro supervisor (M01), `xss-lock` de fora servindo a sessão (com e sem `--session`), `pgrep` com falha, `XDG_RUNTIME_DIR` ausente ou link, `xss-lock` e `flock` ausentes; aceita `xss-lock` de outra sessão ou de outro usuário e trava órfã;
-- supervisão (H03): desistência depois de exatamente 3 reinícios, com journal; logout silencioso; reinício depois de SIGKILL e de SIGTERM ao `xss-lock`; novo bloqueio quando `LockedHint=yes`, só depois do inibidor; SIGTERM e SIGHUP ao supervisor encerram também o `xss-lock`, sem reinício; `stop`;
+- supervisão (H03): desistência depois de exatamente 3 reinícios, com journal; logout silencioso; reinício depois de SIGKILL e de SIGTERM ao `xss-lock`; SIGTERM e SIGHUP ao supervisor encerram também o `xss-lock`, sem reinício; `stop`;
+- novo bloqueio (H04): "locked again" só com o *grab* confirmado; os três resultados negativos da confirmação registrados como tais; nenhum `lock-session` quando o inibidor não aparece (espera limitada a 25 consultas); falha do `lock-session`; `LockedHint=no` não bloqueia; `LockedHint` desconhecido bloqueia;
+- logout (M04): `State=closing` e sessão ausente da lista são logout; logind sem resposta e sessão listada mas ilegível não são (reinício limitado, saída 1); logind que volta depois de um reinício;
+- `stop` (M05): erro de consulta antes do SIGTERM, PID ilegível e erro de consulta depois do SIGTERM saem com 1 e mensagem própria, nunca "stopped"; `check` também distingue o erro;
 - concorrência real (M01, só no Linux, com o `flock` do sistema): dois `start` simultâneos, um único `xss-lock`;
 - `locker`: argumentos completos, `exec` (mesmo PID e mesmo código de saída), descritor de suspensão aberto no `i3lock`, fundo preto em oito casos (incluindo diretório e FIFO), link simbólico, `XDG_CACHE_HOME`, caminho com espaço, i3lock original, i3lock ausente; com outro `i3lock` existente ainda executa o seu e entrega o *delay lock* (H01);
 - `lock` (M02): confirmação pelo filho do bloqueador, inclusive atrasada; saída antes do *grab* e falta de confirmação com nagbar; `LockedHint=yes` e `i3lock` alheio não contam como prova; bloqueio direto nos casos sem `xss-lock` único, com nagbar se o `i3lock` falhar;
@@ -279,7 +339,11 @@ Limitações que permanecem por serem do `xss-lock`, do `i3lock` ou do logind es
 
 Testes de mutação (fora da suíte, em cópias descartáveis): as 20 alterações dirigidas aos achados (por exemplo, recolocar a verificação de processo no `locker`, `check` sempre 0, ignorar o inibidor ou o supervisor, desistir sem reiniciar ou reiniciar sem limite, não distinguir logout, remover o *trap*, o novo bloqueio ou o `flock`, vazar o descritor 9, aceitar `lock-session` ou `LockedHint` como prova, ignorar a saída do bloqueio direto, remover o nagbar) foram detectadas. Das 17 da rodada anterior, as 12 que ainda se aplicam foram reaplicadas: 11 detectadas; a restante (`-f` trocado por `-e` na verificação da imagem) é equivalente, porque `-s` e a leitura da assinatura PNG já excluem diretório e FIFO (um FIFO tem tamanho 0).
 
+Rodada de `12525bd`: 11 mutações dirigidas a H04, M04 e M05 (registrar sucesso sem confirmar, pedir bloqueio sem o inibidor, voltar ao registro antigo, só bloquear com `yes`, tomar falha do logind ou sessão listada por logout, ignorar `closing`, voltar à validação completa como critério, contar erro de consulta como parada ou como ausência, inclusive no `check`) foram todas detectadas. Das 20 da rodada anterior, 19 continuam detectadas; a do critério antigo de logout não se aplica mais (o trecho foi substituído e é coberto pelas mutações de M04).
+
 **Presencial, relatado pelo usuário em 15/12/2026.** Foi testado o comando equivalente executado manualmente, não o script versionado: `xss-lock --verbose --session "$XDG_SESSION_ID" --transfer-sleep-lock -- i3lock --nofork --image=…/lock_dim.png`, com o serviço antigo mascarado via `systemctl mask --runtime`. Resultados: associação à sessão, bloqueio via `loginctl` e via `xset s activate`, inibidor `sleep`/`delay`, suspensão com a tela desbloqueada e já bloqueada, desbloqueio e autenticação, e protetor de tela e DPMS mantidos em 600 s. Todos OK. Registro em `docs/validation.md`.
+
+**Presencial, relatado pelo usuário depois da auditoria de `12525bd`:** inatividade real de 600 s aprovada. Ao despertar o monitor apareceu um problema visual. O `picom` não estava em execução, por causa de uma sintaxe inválida nas `opacity-rule` do Bitwarden e do TablePlus. Depois de corrigida a regra, adicionado `no-fading-openclose = true` e iniciado o `picom` com GLX, o despertar por DPMS forçado e a inatividade real foram aprovados. A causa visual específica não foi isolada. A configuração do `picom` não faz parte desta PR: o versionamento e a revisão do `picom` e do `dunst` ficam para a PR #3.
 
 ### Validação presencial pelo worktree, antes do merge (M03)
 
@@ -291,14 +355,14 @@ Num terminal da sessão gráfica (ele herda `XDG_SESSION_ID` e `DISPLAY` do i3):
 W=~/Projects/dotfiles-xss-lock/.config/i3/lockscreen.sh
 echo "$XDG_SESSION_ID $DISPLAY"                      # esperado: c1 :0 (ou o id desta sessão)
 systemctl is-enabled betterlockscreen@"$USER".service  # esperado: masked-runtime
-pgrep -a -u "$USER" -x xss-lock                       # esperado: só o xss-lock temporário
+pgrep -a -u "$USER" -x xss-lock                       # esperado: só o xss-lock temporário, ou nenhum
 ```
 
 Troca controlada (passo 3 da tabela). A tela fica sem bloqueio automático entre o `kill` e o `i3-msg`, com você diante dela. O `i3-msg exec` faz o i3 iniciar o supervisor como na linha `exec` do login: filho do i3, com o ambiente da sessão e desacoplado do terminal (fechar o terminal não o encerra):
 
 ```bash
-old=$(pgrep -u "$USER" -x xss-lock)   # um único PID: o xss-lock temporário
-kill -TERM "$old"
+old=$(pgrep -u "$USER" -x xss-lock)   # um único PID (o xss-lock temporário) ou vazio
+[ -z "$old" ] || kill -TERM "$old"    # vazio: a sessão já está sem bloqueio automático
 i3-msg "exec --no-startup-id $W start || i3-nagbar -t error -m 'Screen lock (worktree) is NOT active'"
 ```
 
@@ -307,7 +371,7 @@ Se o serviço antigo aparecer como `enabled` (houve reboot e a máscara `--runti
 | # | Passo | Comando / ação | Esperado |
 |---|---|---|---|
 | 1 | Diagnóstico pré-instalação | `"$W" preflight; echo $?` | todas as linhas `ok`, nota sobre o `xss-lock` temporário, saída 0 |
-| 2 | Verificação operacional antes da troca (H02) | `"$W" check; echo $?` | `FAIL` "no lockscreen.sh start supervises" e "not supervised"; saída 1 |
+| 2 | Verificação operacional antes da troca (H02) | `"$W" check; echo $?` | `FAIL` "no lockscreen.sh start supervises" e "not supervised" (ou "no xss-lock serves", sem o temporário); saída 1 |
 | 3 | Troca controlada | o bloco acima | o temporário sai; o i3 inicia o supervisor; nenhum nagbar |
 | 4 | Verificação operacional | `sleep 1; "$W" check; echo $?`; `pgrep -a -u "$USER" -x xss-lock` | tudo `ok`, saída 0; um único `xss-lock … --session <id> … $W locker` |
 | 5 | Concorrência (M01) | `"$W" start; echo $?` | "another lockscreen.sh start supervises session …", saída 1; ainda um `xss-lock` |
@@ -317,9 +381,9 @@ Se o serviço antigo aparecer como `enabled` (houve reboot e a máscara `--runti
 | 9 | Suspensão já bloqueada | `sleep 30 && systemctl suspend &`, depois `"$W" lock` | suspende bloqueada; ao retomar, uma única senha |
 | 10 | Fundo preto | `XDG_CACHE_HOME=$(mktemp -d) "$W" preflight; echo $?`, depois `XDG_CACHE_HOME=$(mktemp -d) "$W" locker` (bloqueio direto, fora do `xss-lock`) | `preflight`: `FAIL image missing … black background`, saída 1; `locker`: tela preta com o tema, desbloqueio normal. O cache real não é tocado |
 | 11 | Supervisão (H03) | `kill -TERM "$(pgrep -u "$USER" -x xss-lock)"`; `sleep 3; "$W" check; journalctl -t lockscreen -n 3` | novo PID de `xss-lock`, `check` = 0, journal "ended unexpectedly (status 0) … restart 1 of 3" |
-| 12 | Supervisão com a tela bloqueada (opcional) | `(sleep 20; kill -TERM "$(pgrep -u "$USER" -x xss-lock)") &`, depois `"$W" lock` | a tela desbloqueia por um instante e volta a bloquear em ~3 a 4 s; journal "screen locked again" |
+| 12 | Supervisão com a tela bloqueada (opcional) | `(sleep 20; kill -TERM "$(pgrep -u "$USER" -x xss-lock)") &`, depois `"$W" lock` | a tela desbloqueia por um instante e volta a bloquear em ~3 a 4 s; journal "LockedHint yes: locking again" e "screen locked again in session … (the locker grabbed the keyboard)" |
 | 13 | Desistência | repita o `kill` do passo 11, esperando 3 s entre um e outro, até o nagbar "Screen lock (worktree) is NOT active" (4º encerramento desde o passo 3) | nagbar; `"$W" check` = 1; reinicie com a linha `i3-msg` do bloco acima |
-| 14 | Parada pedida | `"$W" stop; echo $?` | saída 0, nenhum nagbar, nenhum `xss-lock`; `"$W" check` = 1 |
+| 14 | Parada pedida (M05) | `"$W" stop; echo $?`; depois, de novo `"$W" stop; echo $?` | primeiro: "stopped", saída 0, nenhum nagbar, nenhum `xss-lock`; segundo: "no lockscreen.sh start supervises", saída 1; `"$W" check` = 1 |
 | 15 | Recuperação | a linha `i3-msg` do bloco acima e o passo 4 | supervisor de volta, `check` = 0 |
 
 **Rollback durante a validação:** `"$W" stop` e, para voltar ao estado anterior ao teste, o comando temporário pelo i3 (desacoplado do terminal):
@@ -367,7 +431,11 @@ Cada risco abaixo ficou porque eliminá-lo exigiria mudar o `xss-lock`, o `i3loc
 | Risco | Origem | Por que permanece |
 |---|---|---|
 | **Falha aberta se o `i3lock` não capturar o teclado** (menu com *grab*) por inatividade ou suspensão | `i3lock` (sai com 1) e `xss-lock` (não tenta de novo) | nenhum componente acima do `i3lock` consegue tomar o *grab* por ele; tentar de novo em laço disputaria com o programa que o segura. No bloqueio manual há nagbar; nos outros caminhos, o `xss-lock` só registra. Igual com o betterlockscreen |
-| **Desbloqueio forçado sem senha** por `loginctl unlock-session` ou sinal ao `xss-lock` | logind e `xss-lock` | exige o mesmo usuário ou root, que já pode matar o `i3lock`. O supervisor bloqueia de novo depois de um sinal ao `xss-lock` (~3 a 4 s de tela aberta); `unlock-session` é intencional |
+| **Desbloqueio forçado sem senha** por `loginctl unlock-session` ou sinal ao `xss-lock` | logind e `xss-lock` | exige o mesmo usuário ou root, que já pode matar o `i3lock`. Depois de um sinal ao `xss-lock`, o supervisor tenta bloquear de novo (~3 a 4 s de tela aberta) e só registra sucesso com o *grab* confirmado; `unlock-session` é intencional |
+| **`LockedHint` não prova que a tela estava bloqueada** quando o `xss-lock` saiu | `xss-lock` (marca `yes` antes do *grab*, não limpa ao sair nem ao iniciar) | não há outra fonte depois que o processo morreu. O supervisor o usa só como gatilho e no sentido seguro: pode bloquear uma tela que estava aberta (um `yes` velho), nunca deixa de tentar quando o valor não é `no` |
+| **Novo bloqueio depois do reinício pode não acontecer** (novo `xss-lock` não pronto em 5 s, `lock-session` falha, *grab* não confirmado) | `xss-lock` sem sinal de prontidão; *grab* do `i3lock` | pedir sem prontidão arriscaria o `assert`; bloquear diretamente criaria um bloqueador fora do `xss-lock`, sem o descritor de suspensão. O resultado vai para o journal; a tela fica aberta até o próximo evento ou o bloqueio manual |
+| **Depois de um SIGKILL do `xss-lock`, "NOT confirmed locked" pode ser falso** | o `i3lock` órfão mantém o *grab* | o script não consegue saber se o órfão bloqueia de fato (H01: processo não é prova); a mensagem não afirma nem nega |
+| **logind indisponível no fim da sessão** | logind/D-Bus | sem resposta não há prova de logout; o supervisor tenta reiniciar e pode sair com 1. Sem X, o nagbar não aparece; com X, o aviso é o comportamento desejado |
 | **Janela do `assert` do `xss-lock` 0.4.0** (evento antes do proxy da sessão) | `xss-lock` | sem sinal de prontidão; o supervisor espera o inibidor mais 1 s antes de pedir bloqueio e reinicia o `xss-lock` se ele morrer |
 | **Confirmação do bloqueio manual depende do filho `raise_loop`** | detalhe de implementação do `i3lock-color` 2.13.c.5 | não há interface que exponha o *grab*. Se mudar, o efeito é um aviso falso, nunca sucesso falso; os testes e o passo 6 da validação o detectam |
 | **`check` não comprova o próximo bloqueio** (temporizador do X, *grab*, aparência) | X e `i3lock` | só observável no evento; coberto pela validação presencial |
@@ -376,7 +444,8 @@ Cada risco abaixo ficou porque eliminá-lo exigiria mudar o `xss-lock`, o `i3loc
 | **DPMS durante o bloqueio** fica em 600 s, não 300 s | requisito: temporizadores inalterados | aplicar 300 s mudaria o DPMS |
 | **Tema duplicado** do `betterlockscreenrc` no script | decisão de segurança (não executar `source` dentro do bloqueador) | comando de comparação acima e teste de paridade |
 | **`xss-lock` de fora iniciado no mesmo instante que `start`** | busca de processos não atômica | só processos fora desta configuração; entre supervisores, o `flock` é atômico |
-| **Validação presencial do script versionado** ainda não feita | — | passos 1 a 15 acima, antes do merge |
+| **Validação presencial do script versionado** ainda não feita | — | passos 1 a 15 acima, antes do merge. Inatividade real e despertar por DPMS já aprovados com o comando temporário e o `picom` corrigido ([Validação](#validação)) |
+| **Causa do problema visual ao despertar o monitor não isolada** | composição (`picom`), fora desta PR | não se repetiu depois da correção do `picom`, mas a causa não foi identificada; revisão do `picom` e do `dunst` na PR #3 |
 
 ## Fora do escopo
 
