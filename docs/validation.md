@@ -327,7 +327,7 @@ Achados H01 (falso sucesso do `locker` com um `i3lock` existente), H02 (`check` 
 
 ### Manual
 
-Pendente: validação pelo worktree antes do merge, passos 1 a 15 de `docs/lockscreen.md#validação-presencial-pelo-worktree-antes-do-merge-m03`; depois, a migração.
+Validação pelo worktree feita na rodada 10, com o commit `5214332`.
 
 ## Rodada 9 — terceira auditoria independente, de `12525bd` (PR #2, 15/12/2026)
 
@@ -357,9 +357,53 @@ A configuração do `picom` não entra nesta PR. O versionamento e a revisão co
 | Testes de mutação dirigidos a H04, M04 e M05 (11 alterações, em cópias descartáveis) | todas detectadas |
 | Mutações da rodada 8 (20) | 19 detectadas; 1 não se aplica mais (o critério antigo de logout foi substituído; coberto pelas mutações de M04) |
 | `i3 -C -c .config/i3/config` | aceito |
-| CI | pendente: depende do push |
+| CI | ver rodada 10 (run 49832537774) |
 
-Pendente: os passos 1 a 15 de `docs/lockscreen.md#validação-presencial-pelo-worktree-antes-do-merge-m03` com o script versionado (os itens de inatividade e despertar acima usaram o comando temporário).
+Os passos 1 a 15 com o script versionado foram feitos na rodada 10 (os itens de inatividade e despertar acima usaram o comando temporário).
+
+## Rodada 10 — quarta auditoria independente e validação presencial de `5214332` (PR #2, 16/12/2026)
+
+A quarta auditoria independente aprovou o commit `5214332` (H04, M04 e M05). Os testes presenciais foram feitos pelo usuário no Arch físico, com o script do worktree (`~/Projects/dotfiles-xss-lock/.config/i3/lockscreen.sh`), seguindo `docs/lockscreen.md#validação-presencial-pelo-worktree-antes-do-merge-m03`. Abaixo, só os resultados relatados; códigos de saída que não foram coletados não estão registrados.
+
+### Manual — Arch físico, pelo worktree (relatado pelo usuário)
+
+| Passo | Item | Resultado |
+|---|---|---|
+| 1 | `preflight` | aprovado |
+| 2 | `check` antes da troca | negativo, como esperado: identificou o `xss-lock` temporário como não supervisionado |
+| 3 | Troca controlada e início do supervisor pelo i3 (`i3-msg exec`) a partir do worktree | aprovados |
+| 4 | `check` operacional | positivo |
+| 5 | Exclusão mútua por `flock` (segundo `start`) | aprovada |
+| 6 | Bloqueio manual, aparência original do betterlockscreen e autenticação | aprovados |
+| 7 | Inatividade real de 600 s e despertar do monitor | aprovados |
+| 8 | Suspensão com a tela desbloqueada | aprovada |
+| 9 | Suspensão com a tela já bloqueada | aprovada |
+| 10 | Fundo preto sem imagem válida | aprovado |
+| 11 | Recuperação automática do `xss-lock` (supervisão, H03) | aprovada |
+| 12 | Recuperação com a tela bloqueada (H04) | aprovada, com a confirmação da captura do teclado no journal |
+| 13 | Três reinícios automáticos e alerta visual (nagbar) depois do quarto encerramento | aprovados |
+| 14 | Parada controlada (`stop`) e segunda tentativa de parada (M05) | aprovadas |
+| 15 | Restabelecimento da proteção | aprovado |
+
+### Estado operacional final (relatado pelo usuário)
+
+| Item | Estado |
+|---|---|
+| Sessão | `c1` |
+| Supervisor (`lockscreen.sh start` do worktree) | PID 3346632 |
+| `xss-lock` | PID 3346659 |
+| Inibidor `sleep`/`delay` | ativo |
+| `betterlockscreen@<usuário>.service` | `masked-runtime` |
+
+A sessão fica protegida pelo supervisor do worktree até o logout. O serviço antigo continua só mascarado em runtime: desabilitá-lo é o passo 6 da migração, depois do merge.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| CI (run 49832537774, commit `5214332`) | Arch Linux e ShellCheck aprovados; **macOS cancelado**: o job não foi atribuído a nenhuma máquina ("The job was not acquired by Runner of type hosted even after multiple attempts"), então a suíte não rodou em bash 3.2 nesse commit |
+
+Pendente: o job do macOS do `5214332` (rodar de novo: `gh run rerun 49832537774 --failed`); depois do merge, a migração (`docs/lockscreen.md#migração`).
 
 ## Pendências consolidadas
 
@@ -372,5 +416,7 @@ Pendente: os passos 1 a 15 de `docs/lockscreen.md#validação-presencial-pelo-wo
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
 | Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual | não |
-| Bloqueio de tela (PR #2): validação pelo worktree antes do merge (passos 1 a 15 de `docs/lockscreen.md`), depois a migração (novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | manual | não |
+| Bloqueio de tela (PR #2): validação pelo worktree antes do merge | feita na rodada 10 (16/12/2026) | — |
+| Bloqueio de tela (PR #2): job do macOS do CI de `5214332` (cancelado sem atribuição de máquina) | CI | não |
+| Bloqueio de tela (PR #2): migração depois do merge (Stow, novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | manual | não |
 | Versionamento e revisão completa do `picom` e do `dunst` (causa do problema visual ao despertar o monitor não isolada) | PR #3 | não |

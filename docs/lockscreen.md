@@ -1,6 +1,6 @@
 # Política de bloqueio de tela (Arch, i3)
 
-Escopo: sessão X com i3 no Arch. O macOS não é afetado. Decisão: D26 em `docs/ARCHITECTURE.md`, que substitui a D25. Os achados das auditorias independentes dos commits `ab10ec0` (H01 a H03, M01 a M03) e `12525bd` (H04, M04, M05) estão tratados nas seções indicadas em [Auditorias](#auditorias).
+Escopo: sessão X com i3 no Arch. O macOS não é afetado. Decisão: D26 em `docs/ARCHITECTURE.md`, que substitui a D25. Os achados das auditorias independentes dos commits `ab10ec0` (H01 a H03, M01 a M03) e `12525bd` (H04, M04, M05) estão tratados nas seções indicadas em [Auditorias](#auditorias). A quarta auditoria e a validação presencial pelo worktree aprovaram o commit `5214332` em 16/12/2026 ([Validação](#validação)).
 
 Versões conferidas no Arch físico em 15/12/2026: `xss-lock 0.4.0-1` (fork `wavexx/xss-lock`), `i3lock-color 2.13.c.5-3` (fornece `/usr/bin/i3lock`), `betterlockscreen 4.4.0-1`, `i3-wm 4.25.1-1`, `systemd 262`. O script usa também `flock` e `logger` (`util-linux`) e `busctl` (`systemd`), todos do grupo `base`.
 
@@ -345,6 +345,8 @@ Rodada de `12525bd`: 11 mutações dirigidas a H04, M04 e M05 (registrar sucesso
 
 **Presencial, relatado pelo usuário depois da auditoria de `12525bd`:** inatividade real de 600 s aprovada. Ao despertar o monitor apareceu um problema visual. O `picom` não estava em execução, por causa de uma sintaxe inválida nas `opacity-rule` do Bitwarden e do TablePlus. Depois de corrigida a regra, adicionado `no-fading-openclose = true` e iniciado o `picom` com GLX, o despertar por DPMS forçado e a inatividade real foram aprovados. A causa visual específica não foi isolada. A configuração do `picom` não faz parte desta PR: o versionamento e a revisão do `picom` e do `dunst` ficam para a PR #3.
 
+**Presencial pelo worktree, commit `5214332`, relatado pelo usuário em 16/12/2026:** os 15 passos da [tabela abaixo](#validação-presencial-pelo-worktree-antes-do-merge-m03) foram aprovados. Inclui: `preflight`; `check` negativo antes da troca, apontando o `xss-lock` temporário não supervisionado; troca controlada e início pelo i3; `check` operacional positivo; `flock`; bloqueio manual com a aparência original e autenticação; inatividade real de 600 s e despertar do monitor; suspensão com a tela desbloqueada e já bloqueada; fundo preto; recuperação automática do `xss-lock`; recuperação com a tela bloqueada, com a confirmação da captura do teclado no journal; três reinícios e o nagbar no quarto encerramento; `stop` e a segunda tentativa; e restabelecimento da proteção. Estado final: sessão `c1`, supervisor PID 3346632, `xss-lock` PID 3346659, inibidor `sleep`/`delay` ativo, serviço antigo `masked-runtime`. Detalhes e o CI em `docs/validation.md` (rodada 10).
+
 ### Validação presencial pelo worktree, antes do merge (M03)
 
 Valida o script versionado na sessão atual, a partir do worktree isolado, sem merge, Stow, bootstrap ou reboot. O `~/.dotfiles` e o i3 config ativo não mudam; o atalho `$mod+Shift+comma` da sessão continua o antigo até o merge, então o bloqueio manual é testado pelo comando. Não altere o worktree durante o teste: o `xss-lock` executa o `locker` desse caminho a cada bloqueio.
@@ -398,7 +400,9 @@ Itens que só podem ser validados depois do merge: o atalho `$mod+Shift+comma` c
 
 ## Migração
 
-Só depois de aprovados todos os passos da [validação pelo worktree](#validação-presencial-pelo-worktree-antes-do-merge-m03).
+Só depois de aprovados todos os passos da [validação pelo worktree](#validação-presencial-pelo-worktree-antes-do-merge-m03) (aprovados em 16/12/2026).
+
+**Não remova nem mova o worktree enquanto o supervisor dele estiver rodando.** O `xss-lock` desse supervisor executa `~/Projects/dotfiles-xss-lock/.config/i3/lockscreen.sh locker` a cada bloqueio. Sem esse arquivo, nenhum bloqueador inicia: a tela não bloqueia por inatividade, suspensão ou `lock-session`. Remova o worktree só depois do novo login do passo 3, quando o `check` mostrar o `xss-lock` com o caminho `/home/<usuário>/.config/i3/lockscreen.sh`.
 
 A configuração nova depende do arquivo novo `~/.config/i3/lockscreen.sh`. O link de `~/.config/i3/config` aponta para o checkout, então o `git merge` muda a configuração imediatamente, mas o script só existe em `~` depois do Stow. Faça o merge e a vinculação no mesmo passo, antes de qualquer `reload` do i3 ou novo login:
 
@@ -444,7 +448,7 @@ Cada risco abaixo ficou porque eliminá-lo exigiria mudar o `xss-lock`, o `i3loc
 | **DPMS durante o bloqueio** fica em 600 s, não 300 s | requisito: temporizadores inalterados | aplicar 300 s mudaria o DPMS |
 | **Tema duplicado** do `betterlockscreenrc` no script | decisão de segurança (não executar `source` dentro do bloqueador) | comando de comparação acima e teste de paridade |
 | **`xss-lock` de fora iniciado no mesmo instante que `start`** | busca de processos não atômica | só processos fora desta configuração; entre supervisores, o `flock` é atômico |
-| **Validação presencial do script versionado** ainda não feita | — | passos 1 a 15 acima, antes do merge. Inatividade real e despertar por DPMS já aprovados com o comando temporário e o `picom` corrigido ([Validação](#validação)) |
+| **Itens validáveis só depois do merge** (atalho, início pelo login, logout silencioso, reboot) | dependem da linha `exec` e do Stow em `~/.dotfiles` | passos 1 a 15 pelo worktree aprovados em 16/12/2026; o restante é coberto pelos passos 4, 5 e 7 da [migração](#migração) |
 | **Causa do problema visual ao despertar o monitor não isolada** | composição (`picom`), fora desta PR | não se repetiu depois da correção do `picom`, mas a causa não foi identificada; revisão do `picom` e do `dunst` na PR #3 |
 
 ## Fora do escopo
