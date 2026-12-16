@@ -22,5 +22,6 @@ Prefira o bootstrap a um `stow .` manual: ele aplica as exclusões por plataform
 | `docs/recovery.md` | rollback, falhas, reconciliação, `base.sh` |
 | `docs/lockscreen.md` | política de bloqueio de tela no Arch/i3 (`xss-lock` supervisionado por `.config/i3/lockscreen.sh`; `check`/`preflight`; validação pelo worktree, migração e rollback) |
 | `docs/rex-yubikey.md` | encaminhamento de YubiKey via Rex (macOS) |
+| `docs/roadmap.md` | PRs concluídas e escopo das próximas (ambiente gráfico, pacotes, sistema, segurança, CI condicional) |
 
 `base.sh` é obsoleto e inseguro: não execute (ver `docs/recovery.md`).

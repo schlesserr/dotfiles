@@ -209,6 +209,8 @@ Situação: Ethernet sem carrier, Wi-Fi roteável, Tailscale funcional. O `syste
 | Instalador em hardware físico | nenhuma |
 | `bootstrap --apply` real no Mac e no Arch físico a partir do checkout estável | nenhuma (depende do merge) |
 
+Atualização (rodada 11, 16/12/2026): o wait-online no boot do Arch físico misto foi aprovado (4 s, `status=0/SUCCESS`), e o `bootstrap --apply --skip-packages` foi executado no checkout estável do Arch físico. A tabela acima fica como o estado da rodada 4.
+
 ## Rodada 5 — recusas restantes em VM e critérios de liberação (relatada em 14/12/2026)
 
 ### Manual — VM `ARCHLAB003`
@@ -403,7 +405,70 @@ A sessão fica protegida pelo supervisor do worktree até o logout. O serviço a
 |---|---|
 | CI (run 49832537774, commit `5214332`) | Arch Linux e ShellCheck aprovados; **macOS cancelado**: o job não foi atribuído a nenhuma máquina ("The job was not acquired by Runner of type hosted even after multiple attempts"), então a suíte não rodou em bash 3.2 nesse commit |
 
-Pendente: o job do macOS do `5214332` (rodar de novo: `gh run rerun 49832537774 --failed`); depois do merge, a migração (`docs/lockscreen.md#migração`).
+Pendente: o job do macOS do `5214332` (rodar de novo: `gh run rerun 49832537774 --failed`); depois do merge, a migração (`docs/lockscreen.md#migração`). **Atualização:** as duas pendências foram resolvidas na rodada 11.
+
+## Rodada 11 — merge da PR #2 e migração no Arch físico (16/12/2026)
+
+A PR #2 foi integrada à `main` e a migração foi concluída e aprovada presencialmente pelo usuário no Arch físico, seguindo `docs/lockscreen.md#migração`. Abaixo, só os resultados relatados. Resumo do procedimento e correção do passo 6: `docs/lockscreen.md#registro-da-migração-16122026`.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| CI (run 49844320485, evento `pull_request`, commit `b2c82cc`, cabeça da PR #2) | Arch Linux, macOS (`/bin/bash` 3.2) e ShellCheck aprovados. `b2c82cc` só muda documentação sobre `5214332`, então este run cobre também o job do macOS cancelado na rodada 10 |
+| Merge | commit `efef07181318bf1013024148a147b81d6d585b9e` na `main` |
+
+### Manual — Arch físico, checkout estável (relatado pelo usuário)
+
+| Item | Resultado |
+|---|---|
+| `~/.dotfiles` atualizado | por fast-forward |
+| `scripts/bootstrap.sh` (dry-run) | um único vínculo novo (`.config/i3/lockscreen.sh`) |
+| `scripts/bootstrap.sh --apply --skip-packages` | aprovado: 57 OK, 1 WARN, 0 FAIL, 1 SKIP |
+| Link `~/.config/i3/lockscreen.sh` | confirmado |
+| `lockscreen.sh preflight` | aprovado |
+| Novo login pelo Ly e início automático do supervisor | aprovados |
+| Atalho `$mod+Shift+comma` | aprovado |
+
+### Manual — desabilitação do serviço antigo (relatado pelo usuário)
+
+| Item | Resultado |
+|---|---|
+| Estado inicial de `betterlockscreen@<usuário>.service` | `masked-runtime` (máscara `--runtime` da validação) e habilitado em disco |
+| `systemctl disable` | **não removeu os links**: a unidade estava `masked-runtime` |
+| Links permanentes em `suspend.target.wants` e `sleep.target.wants` | identificados e removidos explicitamente |
+| `systemctl daemon-reload` e `systemctl reset-failed` | executados |
+| Unidade original e override de `XAUTHORITY` | preservados |
+| `systemctl is-enabled` depois do reboot | `disabled` |
+
+A instrução anterior do passo 6 (`systemctl disable`, "esperado: disabled ou masked-runtime até o reboot") estava errada para uma unidade `masked-runtime`: o serviço voltaria a ser habilitado no reboot. O passo foi corrigido em `docs/lockscreen.md#migração`.
+
+### Manual — depois do reboot (relatado pelo usuário)
+
+| Item | Resultado |
+|---|---|
+| Inicialização | normal, Wi-Fi conectado, sem alertas |
+| Sessão | `c1` |
+| Supervisor (`~/.config/i3/lockscreen.sh start`) | PID 1068 |
+| `xss-lock` | PID 1082 |
+| Inibidor `sleep`/`delay` | ativo |
+| `systemd-networkd-wait-online` com o override `--any` | aprovado em 4 s, `status=0/SUCCESS` (primeiro reboot físico com o override; ver rodada 4) |
+| `systemctl --failed` | nenhum serviço com falha |
+| Suspensão e despertar | aprovados |
+| Inatividade real | aprovada |
+| Aparência e autenticação | aprovadas |
+| Logout | uma mensagem do supervisor apareceu sobreposta à interface do Ly; causa não investigada (etapa do ambiente gráfico, `docs/roadmap.md`) |
+
+### Manual — limpeza do Git (relatada pelo usuário)
+
+| Item | Resultado |
+|---|---|
+| Worktree `~/Projects/dotfiles-xss-lock` | removido sem `--force`, depois do novo login |
+| Branch local `feat/xss-lock-betterlockscreen` | removida com `git branch -d` |
+| Branch remota `feat/xss-lock-betterlockscreen` | preservada |
+| Checkout `~/.dotfiles` | limpo, exceto `dotfiles-handoff.md` (não rastreado, preservado de propósito) |
+
+Não relatados nesta rodada: `scripts/doctor.sh` no checkout estável do Arch, qual item gerou o WARN e o SKIP do bootstrap, e o bootstrap no Mac.
 
 ## Pendências consolidadas
 
@@ -412,11 +477,13 @@ Pendente: o job do macOS do `5214332` (rodar de novo: `gh run rerun 49832537774 
 | Commit de liberação | feito em `5573e55` | — |
 | Corrigir no script os textos que ainda diziam `BLOCKED` | feito na rodada 6 | — |
 | Instalador em hardware físico | manual | não; nunca executado fora de VM |
-| Reboot do Arch físico com o override `--any` | manual | não (é a configuração do host, não do instalador) |
+| Reboot do Arch físico com o override `--any` | feito na rodada 11 (4 s, `status=0/SUCCESS`) | — |
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
-| Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual | não |
+| Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual; no Arch, bootstrap dry-run e `--apply --skip-packages` feitos na rodada 11; faltam o doctor no Arch e tudo no Mac | não |
 | Bloqueio de tela (PR #2): validação pelo worktree antes do merge | feita na rodada 10 (16/12/2026) | — |
-| Bloqueio de tela (PR #2): job do macOS do CI de `5214332` (cancelado sem atribuição de máquina) | CI | não |
-| Bloqueio de tela (PR #2): migração depois do merge (Stow, novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | manual | não |
-| Versionamento e revisão completa do `picom` e do `dunst` (causa do problema visual ao despertar o monitor não isolada) | PR #3 | não |
+| Bloqueio de tela (PR #2): job do macOS do CI de `5214332` (cancelado sem atribuição de máquina) | resolvido na rodada 11 (run 49844320485, commit `b2c82cc`) | — |
+| Bloqueio de tela (PR #2): migração depois do merge (Stow, novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | feita na rodada 11 (16/12/2026) | — |
+| Versionamento e revisão completa do `picom` e do `dunst` (causa do problema visual ao despertar o monitor não isolada) | etapa do ambiente gráfico (citada antes como PR #3) | não |
+| Mensagem do supervisor sobreposta à interface do Ly no logout (hipótese: destino do stderr; investigar antes de alterar) | etapa do ambiente gráfico | não |
+| Demais itens das próximas PRs (ambiente gráfico, pacotes, sistema, segurança, CI condicional) | `docs/roadmap.md` | não |
