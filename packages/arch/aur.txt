@@ -3,7 +3,8 @@
 # regular user with makepkg; never as root. The bootstrap only prints them.
 
 yay                              # AUR helper; build it manually from its PKGBUILD first
-betterlockscreen                 # used by i3 (lock + wallpaper); pulls i3lock-color
+betterlockscreen                 # used by i3: wallpaper and the lock image cache (lock_dim.png)
+i3lock-color                     # the locker of .config/i3/lockscreen.sh (provides i3lock); betterlockscreen depends on it
 nerd-fonts-complete-mono-glyphs  # provides "FiraCode Nerd Font Mono" used by the i3 bar
 oh-my-posh                       # prompt; .zshrc falls back if absent
 sqls                             # SQL language server used by .vim/lsp.vim

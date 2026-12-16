@@ -278,6 +278,133 @@ Autorizada pelo usuário após a quinta auditoria. Altera apenas o cabeçalho e 
 
 Nova VM: não exigida (alteração exclusivamente textual).
 
+## Rodada 7 — bloqueio de tela centralizado no `xss-lock` (PR #2, relatada em 15/12/2026)
+
+Contexto: a configuração da D25 (`xss-lock --ignore-sleep -- betterlockscreen -l dim` + `betterlockscreen@<usuário>.service`) falhou no Arch físico. O serviço não tinha acesso ao Xorg sem `XAUTHORITY`, corrigido temporariamente por um drop-in local apontando para `/run/user/1000/lyxauth`. Além disso, ao suspender com a tela já bloqueada, o serviço falhava com `i3lock already running` (status 1). Política e decisões: `docs/lockscreen.md`, D26.
+
+### Manual — Arch físico (validação do usuário)
+
+Comando testado (iniciado manualmente, com `betterlockscreen@<usuário>.service` mascarado via `systemctl mask --runtime`): `xss-lock --verbose --session "$XDG_SESSION_ID" --transfer-sleep-lock -- i3lock --nofork --image="$HOME/.cache/betterlockscreen/current/lock_dim.png"`.
+
+| Verificação | Resultado |
+|---|---|
+| Associação explícita à sessão logind | aprovado |
+| Bloqueio via `loginctl lock-session` | aprovado |
+| Bloqueio via `xset s activate` | aprovado |
+| Inibidor `sleep`/`delay` do `xss-lock` | aprovado |
+| Suspensão com a tela desbloqueada | aprovado |
+| Suspensão com a tela previamente bloqueada | aprovado |
+| Desbloqueio e autenticação | aprovado |
+| Protetor de tela e DPMS mantidos em 600 s | aprovado |
+
+O script versionado (`.config/i3/lockscreen.sh`), com a aparência completa do betterlockscreen, o atalho via logind e a persistência após reboot **ainda não** foram validados presencialmente: ver os passos pendentes em `docs/lockscreen.md#validação`.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| `tests/test_lockscreen.sh` no Arch físico (com `i3 -C` e paridade com o `lock()` do betterlockscreen 4.4.0 instalado) | 154 verificações, 0 falhas; suíte completa: 9 arquivos, 1217 verificações, 0 falhas |
+| Testes de mutação (17 alterações no script e na configuração, em cópias descartáveis) | todas detectadas |
+| `lockscreen.sh check` no ambiente real (somente leitura: logind, `pgrep`, `i3lock --version`) | sessão `c1` validada, `i3lock-color`, imagem válida |
+| CI (Arch, macOS, ShellCheck com `lockscreen.sh`), execução `49629130769` | aprovado: Arch, ShellCheck e macOS (o macOS na 2ª tentativa; a 1ª foi cancelada pelo GitHub sem obter runner, nenhum passo executado) |
+
+## Rodada 8 — auditoria independente de `ab10ec0` (PR #2, 15/12/2026)
+
+Achados H01 (falso sucesso do `locker` com um `i3lock` existente), H02 (`check` com saída 0 sem `xss-lock`), H03 (encerramento silencioso do `xss-lock` por sinal), M01 (`pgrep` não atômico no `start`), M02 (`lock-session` sem confirmação) e M03 (migração validada só depois do merge). Tratamento, limitações upstream e riscos residuais: `docs/lockscreen.md#auditorias`.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| `tests/test_lockscreen.sh` no Arch físico (com `i3 -C`, paridade com o `lock()` do betterlockscreen 4.4.0 e disputa real de `flock`) | 281 verificações, 0 falhas |
+| Suíte completa (`tests/run.sh`) | 9 arquivos, 1344 verificações, 0 falhas |
+| Testes de mutação dirigidos aos achados (20 alterações, em cópias descartáveis) | todas detectadas; as que antes travariam o teste (sem `flock`, `stop` sem sinal, reinício sem limite) falham por tempo limite interno |
+| Mutações da rodada 7 ainda aplicáveis (12) | 11 detectadas; 1 equivalente (`-f` → `-e` na imagem: `-s` e a assinatura PNG já excluem diretório e FIFO) |
+| `i3 -C -c .config/i3/config` | aceito |
+| `lockscreen.sh preflight` no ambiente real (somente leitura) | saída 0; nota sobre o `xss-lock` temporário |
+| `lockscreen.sh check` no ambiente real (somente leitura) | saída 1: o `xss-lock` temporário não é supervisionado (o comportamento correto de H02); inibidor `sleep`/`delay` do PID dele reconhecido |
+| CI (run 49655667892, commit `12525bd`) | aprovado: Arch, macOS (bash 3.2) e ShellCheck |
+
+### Manual
+
+Validação pelo worktree feita na rodada 10, com o commit `5214332`.
+
+## Rodada 9 — terceira auditoria independente, de `12525bd` (PR #2, 15/12/2026)
+
+H01, H02, M01, M02 e M03 aprovados. Ajustes pedidos na supervisão (H03): H04 (novo bloqueio registrado como feito sem confirmação, pedido mesmo sem prontidão do `xss-lock`, `LockedHint` como prova), M04 (falha temporária do logind tomada por logout) e M05 (erro de consulta da trava tomado por parada). Tratamento e riscos: `docs/lockscreen.md#auditorias`.
+
+### Manual — Arch físico (relatado pelo usuário)
+
+| Item | Resultado |
+|---|---|
+| Inatividade real de 600 s | aprovada |
+| Despertar do monitor | problema visual detectado |
+| `picom` | não estava em execução: sintaxe inválida nas `opacity-rule` do Bitwarden e do TablePlus |
+| Correção (fora do repositório) | regra corrigida e `no-fading-openclose = true` adicionado; `picom` iniciado corretamente com GLX |
+| Despertar por DPMS forçado, depois da correção | aprovado |
+| Inatividade real, depois da correção | aprovada |
+| Causa visual específica | não isolada |
+
+A configuração do `picom` não entra nesta PR. O versionamento e a revisão completa do `picom` e do `dunst` ficam para a PR #3.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| `tests/test_lockscreen.sh` no Arch físico | 320 verificações, 0 falhas |
+| Estabilidade dos novos testes (8 execuções simultâneas) | 8 de 8 sem falhas |
+| Suíte completa (`tests/run.sh`) | 9 arquivos, 1383 verificações, 0 falhas |
+| Testes de mutação dirigidos a H04, M04 e M05 (11 alterações, em cópias descartáveis) | todas detectadas |
+| Mutações da rodada 8 (20) | 19 detectadas; 1 não se aplica mais (o critério antigo de logout foi substituído; coberto pelas mutações de M04) |
+| `i3 -C -c .config/i3/config` | aceito |
+| CI | ver rodada 10 (run 49832537774) |
+
+Os passos 1 a 15 com o script versionado foram feitos na rodada 10 (os itens de inatividade e despertar acima usaram o comando temporário).
+
+## Rodada 10 — quarta auditoria independente e validação presencial de `5214332` (PR #2, 16/12/2026)
+
+A quarta auditoria independente aprovou o commit `5214332` (H04, M04 e M05). Os testes presenciais foram feitos pelo usuário no Arch físico, com o script do worktree (`~/Projects/dotfiles-xss-lock/.config/i3/lockscreen.sh`), seguindo `docs/lockscreen.md#validação-presencial-pelo-worktree-antes-do-merge-m03`. Abaixo, só os resultados relatados; códigos de saída que não foram coletados não estão registrados.
+
+### Manual — Arch físico, pelo worktree (relatado pelo usuário)
+
+| Passo | Item | Resultado |
+|---|---|---|
+| 1 | `preflight` | aprovado |
+| 2 | `check` antes da troca | negativo, como esperado: identificou o `xss-lock` temporário como não supervisionado |
+| 3 | Troca controlada e início do supervisor pelo i3 (`i3-msg exec`) a partir do worktree | aprovados |
+| 4 | `check` operacional | positivo |
+| 5 | Exclusão mútua por `flock` (segundo `start`) | aprovada |
+| 6 | Bloqueio manual, aparência original do betterlockscreen e autenticação | aprovados |
+| 7 | Inatividade real de 600 s e despertar do monitor | aprovados |
+| 8 | Suspensão com a tela desbloqueada | aprovada |
+| 9 | Suspensão com a tela já bloqueada | aprovada |
+| 10 | Fundo preto sem imagem válida | aprovado |
+| 11 | Recuperação automática do `xss-lock` (supervisão, H03) | aprovada |
+| 12 | Recuperação com a tela bloqueada (H04) | aprovada, com a confirmação da captura do teclado no journal |
+| 13 | Três reinícios automáticos e alerta visual (nagbar) depois do quarto encerramento | aprovados |
+| 14 | Parada controlada (`stop`) e segunda tentativa de parada (M05) | aprovadas |
+| 15 | Restabelecimento da proteção | aprovado |
+
+### Estado operacional final (relatado pelo usuário)
+
+| Item | Estado |
+|---|---|
+| Sessão | `c1` |
+| Supervisor (`lockscreen.sh start` do worktree) | PID 3346632 |
+| `xss-lock` | PID 3346659 |
+| Inibidor `sleep`/`delay` | ativo |
+| `betterlockscreen@<usuário>.service` | `masked-runtime` |
+
+A sessão fica protegida pelo supervisor do worktree até o logout. O serviço antigo continua só mascarado em runtime: desabilitá-lo é o passo 6 da migração, depois do merge.
+
+### Automatizado
+
+| Verificação | Resultado |
+|---|---|
+| CI (run 49832537774, commit `5214332`) | Arch Linux e ShellCheck aprovados; **macOS cancelado**: o job não foi atribuído a nenhuma máquina ("The job was not acquired by Runner of type hosted even after multiple attempts"), então a suíte não rodou em bash 3.2 nesse commit |
+
+Pendente: o job do macOS do `5214332` (rodar de novo: `gh run rerun 49832537774 --failed`); depois do merge, a migração (`docs/lockscreen.md#migração`).
+
 ## Pendências consolidadas
 
 | Pendência | Tipo | Bloqueia a liberação do instalador? |
@@ -289,3 +416,7 @@ Nova VM: não exigida (alteração exclusivamente textual).
 | Instalação nova só Wi-Fi ou mista | manual | não; risco residual documentado |
 | Mac: `brew info` do AeroSpace e do VoiceStudio, `brew tap`, `scripts/validate-manifests.sh` nativo (`docs/bootstrap.md`) | manual | não; não relatados nesta rodada |
 | Após o merge: doctor e bootstrap (dry-run, depois apply) no checkout estável do Mac e do Arch | manual | não |
+| Bloqueio de tela (PR #2): validação pelo worktree antes do merge | feita na rodada 10 (16/12/2026) | — |
+| Bloqueio de tela (PR #2): job do macOS do CI de `5214332` (cancelado sem atribuição de máquina) | CI | não |
+| Bloqueio de tela (PR #2): migração depois do merge (Stow, novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | manual | não |
+| Versionamento e revisão completa do `picom` e do `dunst` (causa do problema visual ao despertar o monitor não isolada) | PR #3 | não |

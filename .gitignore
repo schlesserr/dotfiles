@@ -19,6 +19,7 @@
 /.config/i3/*
 !/.config/i3/config
 !/.config/i3/latency.sh
+!/.config/i3/lockscreen.sh
 
 # i3status
 !/.config/i3status/

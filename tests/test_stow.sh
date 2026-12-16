@@ -20,6 +20,7 @@ COMMON_LINKS=".config/ghostty/config
 .zshrc"
 ARCH_ONLY=".config/i3/config
 .config/i3/latency.sh
+.config/i3/lockscreen.sh
 .config/i3status/config"
 MAC_ONLY=".local/bin/rex-yubikey"
 
