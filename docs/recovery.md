@@ -53,7 +53,9 @@ Situação conhecida: Ethernet `enp0s31f6` sem carrier; Wi-Fi roteável; Tailsca
 
 Estado em 14/12/2026 (alteração manual do usuário, fora do repositório; registro em `docs/validation.md`, rodada 4): `systemd-networkd-wait-online --any --timeout=10` retornou 0; um override do serviço com `ExecStart` usando `--any` foi instalado; o serviço, iniciado isoladamente, ficou `active (exited)` com `status=0/SUCCESS`, sem serviços com falha e com a conexão remota preservada. O comportamento **após reboot físico não foi validado**. O estado do drop-in anterior `/etc/systemd/network/20-ethernet.network.d/10-optional.conf` (`RequiredForOnline=no`) não foi relatado: com o override `--any` ele deixa de ser necessário.
 
-Validação (usuário, no próximo reboot, somente leitura):
+Estado em 16/12/2026 (registro em `docs/validation.md`, rodada 11): depois de um reboot físico, o serviço com o override `--any` concluiu em 4 s com `status=0/SUCCESS`, o Wi-Fi conectou e nenhum serviço ficou com falha. O estado do drop-in `10-optional.conf` continua não relatado.
+
+Validação (usuário, depois de um reboot, somente leitura; feita em 16/12/2026):
 
 ```sh
 systemctl cat systemd-networkd-wait-online.service --no-pager    # override --any efetivo

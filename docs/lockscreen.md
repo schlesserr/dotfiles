@@ -1,6 +1,6 @@
 # Política de bloqueio de tela (Arch, i3)
 
-Escopo: sessão X com i3 no Arch. O macOS não é afetado. Decisão: D26 em `docs/ARCHITECTURE.md`, que substitui a D25. Os achados das auditorias independentes dos commits `ab10ec0` (H01 a H03, M01 a M03) e `12525bd` (H04, M04, M05) estão tratados nas seções indicadas em [Auditorias](#auditorias). A quarta auditoria e a validação presencial pelo worktree aprovaram o commit `5214332` em 16/12/2026 ([Validação](#validação)).
+Escopo: sessão X com i3 no Arch. O macOS não é afetado. Decisão: D26 em `docs/ARCHITECTURE.md`, que substitui a D25. Os achados das auditorias independentes dos commits `ab10ec0` (H01 a H03, M01 a M03) e `12525bd` (H04, M04, M05) estão tratados nas seções indicadas em [Auditorias](#auditorias). A quarta auditoria e a validação presencial pelo worktree aprovaram o commit `5214332` em 16/12/2026 ([Validação](#validação)). A PR #2 foi integrada à `main` pelo merge `efef071`; a migração no Arch físico foi concluída e aprovada presencialmente no mesmo dia ([Registro da migração](#registro-da-migração-16122026)).
 
 Versões conferidas no Arch físico em 15/12/2026: `xss-lock 0.4.0-1` (fork `wavexx/xss-lock`), `i3lock-color 2.13.c.5-3` (fornece `/usr/bin/i3lock`), `betterlockscreen 4.4.0-1`, `i3-wm 4.25.1-1`, `systemd 262`. O script usa também `flock` e `logger` (`util-linux`) e `busctl` (`systemd`), todos do grupo `base`.
 
@@ -26,7 +26,7 @@ Um único `xss-lock` por sessão, associado explicitamente à sessão logind e s
 
 O `betterlockscreen` continua a gerar as imagens (`betterlockscreen -u <imagem>`) e a definir o papel de parede (`exec --no-startup-id betterlockscreen -w dim` no i3). Ele não bloqueia mais a tela.
 
-O serviço `betterlockscreen@<usuário>.service` sai da arquitetura. Ele deve ser desabilitado **somente depois** da validação presencial (ver [Migração](#migração)).
+O serviço `betterlockscreen@<usuário>.service` sai da arquitetura. Ele deve ser desabilitado **somente depois** da validação presencial (ver [Migração](#migração)). No Arch físico, isso foi feito em 16/12/2026: `systemctl is-enabled` mostra `disabled` depois do reboot. A unidade e o override local continuam em disco, sem efeito.
 
 ### Linhas do i3
 
@@ -347,6 +347,8 @@ Rodada de `12525bd`: 11 mutações dirigidas a H04, M04 e M05 (registrar sucesso
 
 **Presencial pelo worktree, commit `5214332`, relatado pelo usuário em 16/12/2026:** os 15 passos da [tabela abaixo](#validação-presencial-pelo-worktree-antes-do-merge-m03) foram aprovados. Inclui: `preflight`; `check` negativo antes da troca, apontando o `xss-lock` temporário não supervisionado; troca controlada e início pelo i3; `check` operacional positivo; `flock`; bloqueio manual com a aparência original e autenticação; inatividade real de 600 s e despertar do monitor; suspensão com a tela desbloqueada e já bloqueada; fundo preto; recuperação automática do `xss-lock`; recuperação com a tela bloqueada, com a confirmação da captura do teclado no journal; três reinícios e o nagbar no quarto encerramento; `stop` e a segunda tentativa; e restabelecimento da proteção. Estado final: sessão `c1`, supervisor PID 3346632, `xss-lock` PID 3346659, inibidor `sleep`/`delay` ativo, serviço antigo `masked-runtime`. Detalhes e o CI em `docs/validation.md` (rodada 10).
 
+**Presencial depois do merge (`efef071`), relatado pelo usuário em 16/12/2026:** migração concluída ([registro](#registro-da-migração-16122026)). Aprovados: `preflight` pelo link do Stow, início automático do supervisor pelo login no Ly, atalho `$mod+Shift+comma`, persistência depois do reboot, suspensão e despertar, inatividade real, aparência e autenticação. No logout, uma mensagem do supervisor apareceu sobreposta à interface do Ly (pendência da PR #3, ver [Riscos residuais](#riscos-residuais)). Detalhes em `docs/validation.md` (rodada 11).
+
 ### Validação presencial pelo worktree, antes do merge (M03)
 
 Valida o script versionado na sessão atual, a partir do worktree isolado, sem merge, Stow, bootstrap ou reboot. O `~/.dotfiles` e o i3 config ativo não mudam; o atalho `$mod+Shift+comma` da sessão continua o antigo até o merge, então o bloqueio manual é testado pelo comando. Não altere o worktree durante o teste: o `xss-lock` executa o `locker` desse caminho a cada bloqueio.
@@ -396,11 +398,13 @@ i3-msg "exec --no-startup-id xss-lock --verbose --session $XDG_SESSION_ID --tran
 
 Um novo login também restaura tudo: o i3 config ativo continua o do `~/.dotfiles`.
 
-Itens que só podem ser validados depois do merge: o atalho `$mod+Shift+comma` chamando `lock`, o início pelo próprio login (linha `exec` do i3), o logout silencioso e a persistência após reboot (ver [Migração](#migração)).
+Itens que só podem ser validados depois do merge: o atalho `$mod+Shift+comma` chamando `lock`, o início pelo próprio login (linha `exec` do i3), o logout silencioso e a persistência após reboot (ver [Migração](#migração)). Atalho, início pelo login e persistência foram aprovados em 16/12/2026; o logout mostrou uma mensagem do supervisor sobre a interface do Ly ([Registro da migração](#registro-da-migração-16122026)).
 
 ## Migração
 
 Só depois de aprovados todos os passos da [validação pelo worktree](#validação-presencial-pelo-worktree-antes-do-merge-m03) (aprovados em 16/12/2026).
+
+**Estado:** concluída no Arch físico em 16/12/2026 ([registro](#registro-da-migração-16122026)). Os passos abaixo ficam como procedimento para outra máquina com o serviço antigo habilitado. O passo 6 foi corrigido depois da migração: `systemctl disable` não remove os links quando a unidade está `masked-runtime`.
 
 **Não remova nem mova o worktree enquanto o supervisor dele estiver rodando.** O `xss-lock` desse supervisor executa `~/Projects/dotfiles-xss-lock/.config/i3/lockscreen.sh locker` a cada bloqueio. Sem esse arquivo, nenhum bloqueador inicia: a tela não bloqueia por inatividade, suspensão ou `lock-session`. Remova o worktree só depois do novo login do passo 3, quando o `check` mostrar o `xss-lock` com o caminho `/home/<usuário>/.config/i3/lockscreen.sh`.
 
@@ -411,22 +415,56 @@ A configuração nova depende do arquivo novo `~/.config/i3/lockscreen.sh`. O li
 3. Encerre a sessão e entre de novo. O supervisor do worktree (se ainda estiver rodando) termina em silêncio com a sessão X; o novo é iniciado pelo i3. Deixe o serviço antigo como está: mascarado em runtime até o reboot e habilitado em disco.
 4. `~/.config/i3/lockscreen.sh check`: saída 0, com `xss-lock … /home/<usuário>/.config/i3/lockscreen.sh locker`. Nenhum nagbar no login.
 5. `$mod+Shift+comma`: bloqueia com a aparência do passo 6 da validação; `journalctl -t lockscreen --since -5min` sem linhas.
-6. **Só depois**, desabilite o serviço antigo, que passa a ser redundante:
+6. **Só depois**, desabilite o serviço antigo, que passa a ser redundante. Primeiro confira o estado e os links permanentes:
    ```bash
-   sudo systemctl disable betterlockscreen@"$USER".service   # remove os links de sleep.target.wants e suspend.target.wants
-   systemctl is-enabled betterlockscreen@"$USER".service       # esperado: disabled (ou masked-runtime até o reboot)
+   u=betterlockscreen@"$USER".service
+   systemctl is-enabled "$u"                                  # enabled, ou masked-runtime se a máscara da validação continua
+   find /etc/systemd/system -path '*.wants/*' -name "$u" -exec ls -l {} +
+   # esperado: dois links, em sleep.target.wants e suspend.target.wants, para a unidade betterlockscreen@.service
    ```
+   - **`enabled`:** `sudo systemctl disable "$u"` remove os dois links. Esperado em seguida: `systemctl is-enabled "$u"` = `disabled` e o `find` acima sem saída.
+   - **`masked-runtime`:** **`systemctl disable` não remove os links.** A máscara em `/run/systemd/system` encobre a unidade real, e o comando não apaga os links em `*.wants` (observado no Arch físico em 16/12/2026). Como a máscara `--runtime` some no reboot, o serviço voltaria a ser iniciado em cada suspensão. Não conte com o `disable` aqui: remova os dois links explicitamente, conferindo que cada caminho é um link antes de apagá-lo (foi o procedimento aplicado e validado):
+     ```bash
+     for t in sleep suspend; do
+       l=/etc/systemd/system/$t.target.wants/$u
+       if test -L "$l"; then sudo rm -- "$l"; else echo "não é link ou não existe: $l"; fi
+     done
+     sudo systemctl daemon-reload
+     sudo systemctl reset-failed "$u"
+     find /etc/systemd/system -path '*.wants/*' -name "$u"   # esperado: nenhuma saída
+     systemctl is-enabled "$u"                               # ainda masked-runtime até o reboot
+     ```
+     Não apague a unidade (`/usr/lib/systemd/system/betterlockscreen@.service`, do pacote) nem o drop-in local: os dois ficam em disco, sem efeito, e servem ao [rollback](#rollback). Alternativa **não validada** neste host: `sudo systemctl unmask --runtime "$u"` seguido de `sudo systemctl disable "$u"`; entre os dois comandos o serviço antigo volta a responder a uma suspensão.
+
    O drop-in local `/etc/systemd/system/betterlockscreen@<usuário>.service.d/` (o `XAUTHORITY` da correção temporária) fica sem efeito com o serviço desabilitado. Removê-lo é opcional e manual.
-7. Reboot. Depois do login: `check` = 0, nenhum nagbar, `systemctl --failed` não lista `betterlockscreen@…`, e uma suspensão bloqueia a tela.
+7. Reboot. Depois do login: `check` = 0, nenhum nagbar, `systemctl is-enabled betterlockscreen@"$USER".service` = `disabled`, `systemctl --failed` não lista `betterlockscreen@…`, e uma suspensão bloqueia a tela.
+8. Só então, se quiser, remova o worktree da validação sem `--force` (`git -C ~/.dotfiles worktree remove <caminho>`) e a branch local com `git branch -d`, que recusa uma branch não mesclada.
 
 Por que não desabilitar antes: se a configuração nova falhar no primeiro login, o serviço antigo continua bloqueando na suspensão depois de um reboot. Sem ele, e com o `xss-lock` fora do ar, nada bloquearia.
 
 Nada disso é feito pelo bootstrap nem pelo instalador: serviços do sistema continuam manuais (`docs/ARCHITECTURE.md`).
 
+### Registro da migração (16/12/2026)
+
+Executada pelo usuário no Arch físico e aprovada presencialmente. Registro completo em `docs/validation.md` (rodada 11).
+
+| Passo | Resultado |
+|---|---|
+| Merge da PR #2 | `efef071`; CI 49844320485 (commit `b2c82cc`, cabeça da PR) aprovado em Arch Linux, macOS e ShellCheck |
+| 1. `main` por fast-forward; bootstrap | dry-run com um único vínculo novo (`.config/i3/lockscreen.sh`); `--apply --skip-packages` com 57 OK, 1 WARN, 0 FAIL, 1 SKIP; link `~/.config/i3/lockscreen.sh` confirmado |
+| 2. `preflight` | aprovado |
+| 3. Novo login pelo Ly | início automático do supervisor pelo i3 aprovado |
+| 5. `$mod+Shift+comma` | aprovado |
+| 6. Serviço antigo | estava `masked-runtime`; `systemctl disable` não removeu os links. Os dois links permanentes, em `suspend.target.wants` e `sleep.target.wants`, foram identificados e removidos explicitamente; depois, `daemon-reload` e `reset-failed`. A unidade original e o override de `XAUTHORITY` foram preservados |
+| 7. Reboot | `systemctl is-enabled` = `disabled`; inicialização normal, Wi-Fi conectado, sem alertas; sessão `c1`, supervisor PID 1068, `xss-lock` PID 1082, inibidor `sleep`/`delay` ativo; nenhum serviço com falha; suspensão, despertar, inatividade real, aparência e autenticação aprovados |
+| 8. Limpeza | worktree `~/Projects/dotfiles-xss-lock` removido sem `--force`; branch local removida com `git branch -d`; branch remota `feat/xss-lock-betterlockscreen` preservada |
+
+Observação do logout: uma mensagem do supervisor apareceu sobreposta à interface do Ly. Hipótese a investigar antes de qualquer alteração: o stderr do supervisor vai para um destino inadequado no fim da sessão. Fica para a PR #3 ([Riscos residuais](#riscos-residuais)).
+
 ## Rollback
 
 - **Sessão atual sem bloqueio** (nagbar no login ou depois da desistência): `~/.config/i3/lockscreen.sh check` mostra o motivo; `journalctl -t lockscreen` mostra os reinícios. Para voltar a proteger a sessão, `i3-msg 'exec --no-startup-id ~/.config/i3/lockscreen.sh start || i3-nagbar -t error -m "Screen lock is NOT active"'` ou o comando validado manualmente (ver [rollback durante a validação](#validação-presencial-pelo-worktree-antes-do-merge-m03)). O bloqueio manual continua funcionando sem `xss-lock`: `lock` bloqueia diretamente.
-- **Voltar à configuração anterior:** em `~/.dotfiles`, `git revert <commits desta PR>` (ou merge de um revert) e novo login. O link `~/.config/i3/lockscreen.sh` fica órfão e não é usado. Para removê-lo, confira que é um link (`test -L ~/.config/i3/lockscreen.sh`) e apague só o link com `rm`. O arquivo `$XDG_RUNTIME_DIR/lockscreen-session-<id>.lock` some no logout (tmpfs). Se o serviço já foi desabilitado: `sudo systemctl enable betterlockscreen@"$USER".service`. Ele depende do drop-in com `XAUTHORITY` para acessar o X e falha com `i3lock already running` quando a tela já está bloqueada (os dois defeitos que motivaram esta mudança).
+- **Voltar à configuração anterior:** em `~/.dotfiles`, `git revert <commits desta PR>` (ou merge de um revert) e novo login. O link `~/.config/i3/lockscreen.sh` fica órfão e não é usado. Para removê-lo, confira que é um link (`test -L ~/.config/i3/lockscreen.sh`) e apague só o link com `rm`. O arquivo `$XDG_RUNTIME_DIR/lockscreen-session-<id>.lock` some no logout (tmpfs). Se o serviço já foi desabilitado: `sudo systemctl enable betterlockscreen@"$USER".service` (a unidade e o drop-in continuam em disco). Se `systemctl is-enabled` ainda mostrar `masked-runtime`, a máscara também encobre a unidade no `enable`: remova-a antes com `sudo systemctl unmask --runtime betterlockscreen@"$USER".service` (não validado neste host). Ele depende do drop-in com `XAUTHORITY` para acessar o X e falha com `i3lock already running` quando a tela já está bloqueada (os dois defeitos que motivaram esta mudança).
 
 ## Riscos residuais
 
@@ -448,8 +486,9 @@ Cada risco abaixo ficou porque eliminá-lo exigiria mudar o `xss-lock`, o `i3loc
 | **DPMS durante o bloqueio** fica em 600 s, não 300 s | requisito: temporizadores inalterados | aplicar 300 s mudaria o DPMS |
 | **Tema duplicado** do `betterlockscreenrc` no script | decisão de segurança (não executar `source` dentro do bloqueador) | comando de comparação acima e teste de paridade |
 | **`xss-lock` de fora iniciado no mesmo instante que `start`** | busca de processos não atômica | só processos fora desta configuração; entre supervisores, o `flock` é atômico |
-| **Itens validáveis só depois do merge** (atalho, início pelo login, logout silencioso, reboot) | dependem da linha `exec` e do Stow em `~/.dotfiles` | passos 1 a 15 pelo worktree aprovados em 16/12/2026; o restante é coberto pelos passos 4, 5 e 7 da [migração](#migração) |
+| **Itens validáveis só depois do merge** (atalho, início pelo login, logout silencioso, reboot) | dependem da linha `exec` e do Stow em `~/.dotfiles` | passos 1 a 15 pelo worktree aprovados em 16/12/2026; o restante é coberto pelos passos 4, 5 e 7 da [migração](#migração). **Atualização (16/12/2026):** atalho, início pelo login e reboot aprovados depois do merge; o logout tem a pendência abaixo |
 | **Causa do problema visual ao despertar o monitor não isolada** | composição (`picom`), fora desta PR | não se repetiu depois da correção do `picom`, mas a causa não foi identificada; revisão do `picom` e do `dunst` na PR #3 |
+| **Mensagem do supervisor sobreposta à interface do Ly no logout** (observada em 16/12/2026) | destino do stderr do supervisor no fim da sessão (hipótese, não investigada) | aparece no fim da sessão, depois do bloqueio deixar de ser necessário; nenhum indício de efeito sobre o bloqueio. Investigar a causa antes de alterar o script ou a linha `exec`; fica para a PR #3 |
 
 ## Fora do escopo
 
