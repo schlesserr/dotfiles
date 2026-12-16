@@ -457,7 +457,7 @@ A instrução anterior do passo 6 (`systemctl disable`, "esperado: disabled ou m
 | Suspensão e despertar | aprovados |
 | Inatividade real | aprovada |
 | Aparência e autenticação | aprovadas |
-| Logout | uma mensagem do supervisor apareceu sobreposta à interface do Ly; causa não investigada (PR #3) |
+| Logout | uma mensagem do supervisor apareceu sobreposta à interface do Ly; causa não investigada (etapa do ambiente gráfico, `docs/roadmap.md`) |
 
 ### Manual — limpeza do Git (relatada pelo usuário)
 
@@ -484,6 +484,6 @@ Não relatados nesta rodada: `scripts/doctor.sh` no checkout estável do Arch, q
 | Bloqueio de tela (PR #2): validação pelo worktree antes do merge | feita na rodada 10 (16/12/2026) | — |
 | Bloqueio de tela (PR #2): job do macOS do CI de `5214332` (cancelado sem atribuição de máquina) | resolvido na rodada 11 (run 49844320485, commit `b2c82cc`) | — |
 | Bloqueio de tela (PR #2): migração depois do merge (Stow, novo login, atalho, reboot) e só então desabilitar `betterlockscreen@<usuário>.service` | feita na rodada 11 (16/12/2026) | — |
-| Versionamento e revisão completa do `picom` e do `dunst` (causa do problema visual ao despertar o monitor não isolada) | PR #3 | não |
-| Mensagem do supervisor sobreposta à interface do Ly no logout (hipótese: destino do stderr; investigar antes de alterar) | PR #3 | não |
+| Versionamento e revisão completa do `picom` e do `dunst` (causa do problema visual ao despertar o monitor não isolada) | etapa do ambiente gráfico (citada antes como PR #3) | não |
+| Mensagem do supervisor sobreposta à interface do Ly no logout (hipótese: destino do stderr; investigar antes de alterar) | etapa do ambiente gráfico | não |
 | Demais itens das próximas PRs (ambiente gráfico, pacotes, sistema, segurança, CI condicional) | `docs/roadmap.md` | não |

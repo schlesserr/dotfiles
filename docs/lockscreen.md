@@ -347,7 +347,7 @@ Rodada de `12525bd`: 11 mutações dirigidas a H04, M04 e M05 (registrar sucesso
 
 **Presencial pelo worktree, commit `5214332`, relatado pelo usuário em 16/12/2026:** os 15 passos da [tabela abaixo](#validação-presencial-pelo-worktree-antes-do-merge-m03) foram aprovados. Inclui: `preflight`; `check` negativo antes da troca, apontando o `xss-lock` temporário não supervisionado; troca controlada e início pelo i3; `check` operacional positivo; `flock`; bloqueio manual com a aparência original e autenticação; inatividade real de 600 s e despertar do monitor; suspensão com a tela desbloqueada e já bloqueada; fundo preto; recuperação automática do `xss-lock`; recuperação com a tela bloqueada, com a confirmação da captura do teclado no journal; três reinícios e o nagbar no quarto encerramento; `stop` e a segunda tentativa; e restabelecimento da proteção. Estado final: sessão `c1`, supervisor PID 3346632, `xss-lock` PID 3346659, inibidor `sleep`/`delay` ativo, serviço antigo `masked-runtime`. Detalhes e o CI em `docs/validation.md` (rodada 10).
 
-**Presencial depois do merge (`efef071`), relatado pelo usuário em 16/12/2026:** migração concluída ([registro](#registro-da-migração-16122026)). Aprovados: `preflight` pelo link do Stow, início automático do supervisor pelo login no Ly, atalho `$mod+Shift+comma`, persistência depois do reboot, suspensão e despertar, inatividade real, aparência e autenticação. No logout, uma mensagem do supervisor apareceu sobreposta à interface do Ly (pendência da PR #3, ver [Riscos residuais](#riscos-residuais)). Detalhes em `docs/validation.md` (rodada 11).
+**Presencial depois do merge (`efef071`), relatado pelo usuário em 16/12/2026:** migração concluída ([registro](#registro-da-migração-16122026)). Aprovados: `preflight` pelo link do Stow, início automático do supervisor pelo login no Ly, atalho `$mod+Shift+comma`, persistência depois do reboot, suspensão e despertar, inatividade real, aparência e autenticação. No logout, uma mensagem do supervisor apareceu sobreposta à interface do Ly (pendência da etapa do ambiente gráfico, `docs/roadmap.md`; ver [Riscos residuais](#riscos-residuais)). Detalhes em `docs/validation.md` (rodada 11).
 
 ### Validação presencial pelo worktree, antes do merge (M03)
 
@@ -412,7 +412,7 @@ A configuração nova depende do arquivo novo `~/.config/i3/lockscreen.sh`. O li
 
 1. Em `~/.dotfiles`, atualize `main` (`git merge --ff-only origin/main`) e rode `scripts/bootstrap.sh --profile essential,development,desktop,system` (dry-run). Esperado: um vínculo novo, `.config/i3/lockscreen.sh`, e nenhum conflito. Aplique só o Stow: a mesma linha com `--apply --skip-packages`.
 2. `~/.config/i3/lockscreen.sh preflight`: saída 0.
-3. Encerre a sessão e entre de novo. O supervisor do worktree (se ainda estiver rodando) termina em silêncio com a sessão X; o novo é iniciado pelo i3. Deixe o serviço antigo como está: mascarado em runtime até o reboot e habilitado em disco.
+3. Encerre a sessão e entre de novo. O supervisor do worktree (se ainda estiver rodando) termina com a sessão X; o novo é iniciado pelo i3. O encerramento pode não ser visualmente silencioso: na migração de 16/12/2026, uma mensagem do supervisor apareceu sobreposta à interface do Ly no logout (causa não investigada, ver [Riscos residuais](#riscos-residuais)). Não há indício de que ela afete o bloqueio; se aparecer, siga para o login. Deixe o serviço antigo como está: mascarado em runtime até o reboot e habilitado em disco.
 4. `~/.config/i3/lockscreen.sh check`: saída 0, com `xss-lock … /home/<usuário>/.config/i3/lockscreen.sh locker`. Nenhum nagbar no login.
 5. `$mod+Shift+comma`: bloqueia com a aparência do passo 6 da validação; `journalctl -t lockscreen --since -5min` sem linhas.
 6. **Só depois**, desabilite o serviço antigo, que passa a ser redundante. Primeiro confira o estado e os links permanentes:
@@ -459,7 +459,7 @@ Executada pelo usuário no Arch físico e aprovada presencialmente. Registro com
 | 7. Reboot | `systemctl is-enabled` = `disabled`; inicialização normal, Wi-Fi conectado, sem alertas; sessão `c1`, supervisor PID 1068, `xss-lock` PID 1082, inibidor `sleep`/`delay` ativo; nenhum serviço com falha; suspensão, despertar, inatividade real, aparência e autenticação aprovados |
 | 8. Limpeza | worktree `~/Projects/dotfiles-xss-lock` removido sem `--force`; branch local removida com `git branch -d`; branch remota `feat/xss-lock-betterlockscreen` preservada |
 
-Observação do logout: uma mensagem do supervisor apareceu sobreposta à interface do Ly. Hipótese a investigar antes de qualquer alteração: o stderr do supervisor vai para um destino inadequado no fim da sessão. Fica para a PR #3 ([Riscos residuais](#riscos-residuais)).
+Observação do logout: uma mensagem do supervisor apareceu sobreposta à interface do Ly. Hipótese a investigar antes de qualquer alteração: o stderr do supervisor vai para um destino inadequado no fim da sessão. Fica para a etapa do ambiente gráfico (`docs/roadmap.md`; [Riscos residuais](#riscos-residuais)).
 
 ## Rollback
 
@@ -488,7 +488,7 @@ Cada risco abaixo ficou porque eliminá-lo exigiria mudar o `xss-lock`, o `i3loc
 | **`xss-lock` de fora iniciado no mesmo instante que `start`** | busca de processos não atômica | só processos fora desta configuração; entre supervisores, o `flock` é atômico |
 | **Itens validáveis só depois do merge** (atalho, início pelo login, logout silencioso, reboot) | dependem da linha `exec` e do Stow em `~/.dotfiles` | passos 1 a 15 pelo worktree aprovados em 16/12/2026; o restante é coberto pelos passos 4, 5 e 7 da [migração](#migração). **Atualização (16/12/2026):** atalho, início pelo login e reboot aprovados depois do merge; o logout tem a pendência abaixo |
 | **Causa do problema visual ao despertar o monitor não isolada** | composição (`picom`), fora desta PR | não se repetiu depois da correção do `picom`, mas a causa não foi identificada; revisão do `picom` e do `dunst` na PR #3 |
-| **Mensagem do supervisor sobreposta à interface do Ly no logout** (observada em 16/12/2026) | destino do stderr do supervisor no fim da sessão (hipótese, não investigada) | aparece no fim da sessão, depois do bloqueio deixar de ser necessário; nenhum indício de efeito sobre o bloqueio. Investigar a causa antes de alterar o script ou a linha `exec`; fica para a PR #3 |
+| **Mensagem do supervisor sobreposta à interface do Ly no logout** (observada em 16/12/2026) | destino do stderr do supervisor no fim da sessão (hipótese, não investigada) | aparece no fim da sessão, depois do bloqueio deixar de ser necessário; nenhum indício de efeito sobre o bloqueio. Investigar a causa antes de alterar o script ou a linha `exec`; fica para a etapa do ambiente gráfico (`docs/roadmap.md`) |
 
 ## Fora do escopo
 
